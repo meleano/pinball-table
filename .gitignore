@@ -1,0 +1,64 @@
+# Built application files
+*.apk
+*.ap_
+
+
+# Files for the ART/Dalvik VM
+*.dex
+
+
+# Java class files
+*.class
+
+
+# Generated files
+bin/
+gen/
+doc/
+assets/bin/
+
+
+# Gradle project files
+.gradle/
+build/
+!gradle/wrapper/*
+!gradle/wrapper/gradle-wrapper.properties
+local.properties
+*.iml
+.idea/
+**/.cache/
+**/.tmp/
+
+
+# Signing keys (SECRET! keep them out of the repo)
+**/keystore.properties
+**/*.jks
+**/*.keystore
+**/*.store
+
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.project
+.classpath
+.settings/
+
+
+# OS
+.DS_Store
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+
+# Logs
+*.log
+crashlytics-build.properties
+
+# Generated assets / image resources that are rebuilt
+*.png
+*.jpg
+*.gif

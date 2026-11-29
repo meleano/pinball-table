@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="felt">#1B5E20</color>
+    <color name="felt_dark">#144D17</color>
+    <color name="cabinet">#2E1A0E</color>
+    <color name="accent">#FFB300</color>
+    <color name="launch_blue">#1E88E5</color>
+    <color name="ready_neon">#FFD600</color>
+    <color name="text_light">#FFFFFF</color>
+    <color name="text_dim">#C8C8C8</color>
+    <color name="ball_silver">#DCDCDC</color>
+    <color name="ball_glow">#FFFFFF</color>
+    <color name="chip_red">#D32F2F</color>
+    <color name="chip_green">#388E3C</color>
+    <color name="zone_glow">#7C4DFF</color>
+</resources>
