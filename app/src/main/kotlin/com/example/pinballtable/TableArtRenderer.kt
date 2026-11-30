@@ -77,6 +77,10 @@ object TableArtRenderer {
                 "space_4d" -> drawSpace4DArt(c, fill, stroke, t)
                 "safari_zoo" -> drawSafariZooArt(c, fill, stroke, t)
                 "firefighter_rescue" -> drawFirefighterArt(c, fill, stroke, t)
+                "dracula_castle" -> drawDraculaCastleArt(c, fill, stroke, t)
+                "kraken_pirate" -> drawKrakenPirateArt(c, fill, stroke, t)
+                "slot_shots_vegas" -> drawSlotShotsVegasArt(c, fill, stroke, t)
+                "haunted_tomb" -> drawHauntedTombArt(c, fill, stroke, t)
             }
         }
 
@@ -400,6 +404,148 @@ object TableArtRenderer {
         }
 
         drawPlayfieldTitle(c, "FIRE RESCUE 911", cx, 692f, 0xAAFFAB40.toInt())
+    }
+
+    // -------------------------------------------------------------------------
+    // 7. CASTILLO DRÁCULA (Full crimson moon, gothic rose window, bat crest)
+    // -------------------------------------------------------------------------
+    private fun drawDraculaCastleArt(c: Canvas, fill: Paint, stroke: Paint, t: TableTheme) {
+        val cx = TableCatalog.PLAY_CENTER_X
+        // Blood moon halo in upper playfield
+        fill.shader = RadialGradient(cx, 250f, 165f, intArrayOf(0x55FF1744, 0x22880E4F, 0x00000000), floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP)
+        c.drawCircle(cx, 250f, 165f, fill)
+        fill.shader = null
+
+        // Gothic stained-glass rose window in center
+        stroke.color = 0x44E0B0FF
+        stroke.strokeWidth = 2.5f
+        c.drawCircle(cx, 595f, 108f, stroke)
+        c.drawCircle(cx, 595f, 74f, stroke)
+        for (i in 0 until 12) {
+            val a = (i * 30.0) * PI / 180.0
+            c.drawLine(cx, 595f, cx + (cos(a) * 108f).toFloat(), 595f + (sin(a) * 108f).toFloat(), stroke)
+        }
+
+        // Stylized bat silhouette crest behind center
+        val bat = Path().apply {
+            moveTo(cx, 558f)
+            lineTo(cx + 34f, 540f); lineTo(cx + 84f, 562f); lineTo(cx + 56f, 586f)
+            lineTo(cx + 26f, 578f); lineTo(cx, 602f)
+            lineTo(cx - 26f, 578f); lineTo(cx - 56f, 586f); lineTo(cx - 84f, 562f)
+            lineTo(cx - 34f, 540f); close()
+        }
+        fill.color = 0x55B71C1C
+        c.drawPath(bat, fill)
+        stroke.color = 0x88FF5252.toInt()
+        stroke.strokeWidth = 2f
+        c.drawPath(bat, stroke)
+
+        // Stone brick wall hints
+        stroke.color = 0x16FFFFFF
+        stroke.strokeWidth = 1.5f
+        var y = 120f
+        while (y < 820f) {
+            c.drawLine(24f, y, 480f, y, stroke)
+            y += 58f
+        }
+        drawPlayfieldTitle(c, "CASTILLO DRÁCULA", cx, 692f, 0xBBFF5252.toInt())
+    }
+
+    // -------------------------------------------------------------------------
+    // 8. KRAKEN PIRATA (Ship deck planks, compass rose, abyssal glow)
+    // -------------------------------------------------------------------------
+    private fun drawKrakenPirateArt(c: Canvas, fill: Paint, stroke: Paint, t: TableTheme) {
+        val cx = TableCatalog.PLAY_CENTER_X
+        // Wooden pirate ship deck planks
+        stroke.color = 0x1AFFE082
+        stroke.strokeWidth = 1.5f
+        var x = 44f
+        while (x < 470f) {
+            c.drawLine(x, 60f, x, 850f, stroke)
+            x += 42f
+        }
+        // Bioluminescent whirlpool glow
+        fill.shader = RadialGradient(cx, 540f, 150f, intArrayOf(0x5500E5FF, 0x22006064, 0x00000000), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
+        c.drawCircle(cx, 540f, 150f, fill)
+        fill.shader = null
+
+        // Nautical compass rose around center
+        stroke.color = 0x55FFCA28
+        stroke.strokeWidth = 2.5f
+        c.drawCircle(cx, 540f, 96f, stroke)
+        for (i in 0 until 8) {
+            val a = (i * 45.0) * PI / 180.0
+            val len = if (i % 2 == 0) 114f else 78f
+            c.drawLine(cx, 540f, cx + (cos(a) * len).toFloat(), 540f + (sin(a) * len).toFloat(), stroke)
+        }
+        drawPlayfieldTitle(c, "KRAKEN PIRATA", cx, 696f, 0xCCFFCA28.toInt())
+    }
+
+    // -------------------------------------------------------------------------
+    // 9. SLOT SHOTS VEGAS (Golden sunburst, casino diamond felt, roulette rings)
+    // -------------------------------------------------------------------------
+    private fun drawSlotShotsVegasArt(c: Canvas, fill: Paint, stroke: Paint, t: TableTheme) {
+        val cx = TableCatalog.PLAY_CENTER_X
+        // Golden Vegas sunburst rays
+        fill.color = 0x16FFD740
+        for (i in 0 until 16) {
+            val a1 = (i * 22.5) * PI / 180.0
+            val a2 = (i * 22.5 + 10.0) * PI / 180.0
+            val p = Path().apply {
+                moveTo(cx, 420f)
+                lineTo(cx + (cos(a1) * 260f).toFloat(), 420f + (sin(a1) * 260f).toFloat())
+                lineTo(cx + (cos(a2) * 260f).toFloat(), 420f + (sin(a2) * 260f).toFloat())
+                close()
+            }
+            c.drawPath(p, fill)
+        }
+        // Roulette wheel medallion at lower center
+        fill.shader = RadialGradient(cx, 622f, 88f, intArrayOf(0x4469F0AE, 0x22FF2E93, 0x00000000), floatArrayOf(0f, 0.65f, 1f), Shader.TileMode.CLAMP)
+        c.drawCircle(cx, 622f, 88f, fill)
+        fill.shader = null
+        stroke.color = 0x66FFD740
+        stroke.strokeWidth = 3f
+        c.drawCircle(cx, 622f, 72f, stroke)
+        stroke.color = 0x44FF2E93
+        stroke.strokeWidth = 2f
+        c.drawCircle(cx, 622f, 56f, stroke)
+
+        drawPlayfieldTitle(c, "SLOT SHOTS 777", cx, 712f, 0xCCFFD740.toInt())
+    }
+
+    // -------------------------------------------------------------------------
+    // 10. TUMBA EMBRUJADA (Sandstone pyramid steps, cursed mist, eye of Horus)
+    // -------------------------------------------------------------------------
+    private fun drawHauntedTombArt(c: Canvas, fill: Paint, stroke: Paint, t: TableTheme) {
+        val cx = TableCatalog.PLAY_CENTER_X
+        // Cursed emerald & purple tomb glow
+        fill.shader = RadialGradient(cx, 515f, 165f, intArrayOf(0x4476FF03, 0x227C4DFF, 0x00000000), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
+        c.drawCircle(cx, 515f, 165f, fill)
+        fill.shader = null
+
+        // Stepped pyramid silhouette centered behind playfield
+        val pyra = Path().apply {
+            moveTo(cx, 200f)
+            lineTo(cx + 175f, 675f)
+            lineTo(cx - 175f, 675f)
+            close()
+        }
+        fill.color = 0x22FFB74D
+        c.drawPath(pyra, fill)
+        stroke.color = 0x66FFB74D
+        stroke.strokeWidth = 3f
+        c.drawPath(pyra, stroke)
+
+        // Horizontal sandstone step courses
+        stroke.color = 0x22FFCC80
+        stroke.strokeWidth = 2f
+        var y = 260f
+        while (y < 660f) {
+            val half = ((y - 200f) / 475f) * 175f
+            c.drawLine(cx - half, y, cx + half, y, stroke)
+            y += 42f
+        }
+        drawPlayfieldTitle(c, "TUMBA EMBRUJADA", cx, 706f, 0xCC76FF03.toInt())
     }
 
     // -------------------------------------------------------------------------

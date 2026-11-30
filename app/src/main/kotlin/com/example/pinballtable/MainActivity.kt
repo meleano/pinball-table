@@ -9,6 +9,7 @@ class MainActivity : Activity(), PinballView.HostCallbacks {
 
     companion object {
         private const val REQ_PICK_TABLE = 1001
+        private const val REQ_PLAY_3D = 1002
         const val EXTRA_TABLE_ID = "selected_table_id"
     }
 
@@ -54,15 +55,20 @@ class MainActivity : Activity(), PinballView.HostCallbacks {
     }
 
     override fun onOpenGLDemo() {
-        startActivity(Intent(this, GLDemoActivity::class.java))
+        pinballView.pauseGame()
+        val intent = Intent(this, GLDemoActivity::class.java).apply {
+            putExtra(EXTRA_TABLE_ID, pinballView.engine.table.id)
+        }
+        @Suppress("DEPRECATION")
+        startActivityForResult(intent, REQ_PLAY_3D)
     }
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQ_PICK_TABLE && resultCode == RESULT_OK) {
+        if ((requestCode == REQ_PICK_TABLE || requestCode == REQ_PLAY_3D) && resultCode == RESULT_OK) {
             val tableId = data?.getStringExtra(EXTRA_TABLE_ID)
-            if (tableId != null) {
+            if (tableId != null && (requestCode == REQ_PICK_TABLE || tableId != pinballView.engine.table.id)) {
                 pinballView.loadTable(TableCatalog.getById(tableId))
             }
         }

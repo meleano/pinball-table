@@ -43,11 +43,11 @@ class Mat4(private val m: FloatArray) { // column-major
 
     operator fun get(r: Int, c: Int): Float {
         require(r in 0..3 && c in 0..3)
-        return m[r * 4 + c]
+        return m[c * 4 + r]
     }
     operator fun set(r: Int, c: Int, v: Float) {
         require(r in 0..3 && c in 0..3)
-        m[r * 4 + c] = v
+        m[c * 4 + r] = v
     }
 
     fun identity() {
@@ -57,16 +57,16 @@ class Mat4(private val m: FloatArray) { // column-major
 
     fun copy(): FloatArray = m.copyOf()
 
-    // --- multiplication (this = this * o) ---
+    // --- column-major multiplication (this = this * o) ---
     fun mul(o: Mat4) {
         val a = m
         val b = o.m
         val r = FloatArray(16)
-        for (i in 0..3) {
-            for (j in 0..3) {
+        for (col in 0..3) {
+            for (row in 0..3) {
                 var s = 0f
-                for (k in 0..3) s += a[i * 4 + k] * b[k * 4 + j]
-                r[i * 4 + j] = s
+                for (k in 0..3) s += a[k * 4 + row] * b[col * 4 + k]
+                r[col * 4 + row] = s
             }
         }
         System.arraycopy(r, 0, a, 0, 16)
@@ -148,7 +148,7 @@ class Mat4(private val m: FloatArray) { // column-major
                 right.x, trueUp.x, -forward.x, 0f,
                 right.y, trueUp.y, -forward.y, 0f,
                 right.z, trueUp.z, -forward.z, 0f,
-                -(right.dot(pos)), -(trueUp.dot(pos)), -(forward.dot(pos)), 1f
+                -(right.dot(pos)), -(trueUp.dot(pos)), forward.dot(pos), 1f
             ))
         }
 
@@ -162,11 +162,15 @@ class Mat4(private val m: FloatArray) { // column-major
             return Mat4(m)
         }
 
-        fun scale(s: Float): Mat4 {
-            val m = floatArrayOf(s, 0f, 0f, 0f,
-                0f, s, 0f, 0f,
-                0f, 0f, s, 0f,
-                0f, 0f, 0f, 1f)
+        fun scale(s: Float): Mat4 = scale(s, s, s)
+
+        fun scale(sx: Float, sy: Float, sz: Float): Mat4 {
+            val m = floatArrayOf(
+                sx, 0f, 0f, 0f,
+                0f, sy, 0f, 0f,
+                0f, 0f, sz, 0f,
+                0f, 0f, 0f, 1f
+            )
             return Mat4(m)
         }
 

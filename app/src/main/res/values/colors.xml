@@ -13,4 +13,5 @@
     <color name="chip_red">#D32F2F</color>
     <color name="chip_green">#388E3C</color>
     <color name="zone_glow">#7C4DFF</color>
+    <color name="ic_launcher_background">#101B31</color>
 </resources>

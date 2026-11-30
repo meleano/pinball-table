@@ -3,6 +3,7 @@ package com.example.pinballtable
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -22,9 +23,9 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
         const val WORLD_H = TableCatalog.WORLD_H
         const val BALL_RADIUS = 12f
 
-        // Realistic ~6.5-degree pinball playfield slope gravity & rolling resistance
+        // Realistic ~6.5-degree pinball playfield slope gravity & frame-rate-independent rolling resistance
         const val GRAVITY = 920f
-        const val ROLLING_DRAG = 0.9985f
+        const val ROLLING_DRAG_RATE = 0.14f
         const val MAX_BALL_SPEED = 1500f
         const val SUBSTEPS = 10
 
@@ -57,14 +58,36 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
         var portalCooldown: Float = 0f,
         var saucerHoldTimer: Float = 0f,
         var heldSaucerId: String? = null,
+        var sinkholeHoldTimer: Float = 0f,
+        var heldSinkholeId: String? = null,
+        var sinkholeCooldown: Float = 0f,
+        var vukHoldTimer: Float = 0f,
+        var heldVukId: String? = null,
+        var vukCooldown: Float = 0f,
         var activeRampId: String? = null,
-        var rampSegIdx: Int = 0,
-        var rampSegT: Float = 0f,
+        var rampArcDist: Float = 0f,
         var rampCooldown: Float = 0f,
+        /** Current vertical elevation in 3D GL units (0 = playfield, >0 = elevated ramp/slope, <0 = underground sinkhole). */
+        var elevation: Float = 0f,
         var stuckTimer: Float = 0f,
         val trail: ArrayDeque<Vec2> = ArrayDeque(12)
     ) {
         val isOnRamp: Boolean get() = activeRampId != null
+        val isInSinkhole: Boolean get() = sinkholeHoldTimer > 0f
+        val isInVuk: Boolean get() = vukHoldTimer > 0f
+    }
+
+    data class CaptiveBallState(
+        val def: CaptiveBallDef,
+        val axis: Vec2,
+        val laneLen: Float,
+        var s: Float = 0f,
+        var vel: Float = 0f,
+        var targetFlash: Float = 0f,
+        var targetCooldown: Float = 0f
+    ) {
+        val x: Float get() = def.restPos.x + axis.x * s
+        val y: Float get() = def.restPos.y + axis.y * s
     }
 
     enum class Phase { READY, PLAYING, PAUSED, GAMEOVER }
@@ -83,6 +106,12 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
         private set
     var kickbackArmed: Boolean = true
         private set
+    var kickbackFlash: Float = 0f
+        private set
+
+    val captiveStates = mutableListOf<CaptiveBallState>()
+    val vukFlash = mutableMapOf<String, Float>()
+    val standupFlash = mutableMapOf<String, Float>()
 
     /** 8-second Ball Saver after launching each ball (like real Williams/Stern machines!). */
     var ballSaveTimer: Float = 0f
@@ -147,6 +176,7 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
         multiplier = 1
         extraBallAwarded = false
         kickbackArmed = table.kickback != null
+        kickbackFlash = 0f
         ballSaveTimer = 0f
         bashToyHits = 0
         bashToyFlash = 0f
@@ -179,6 +209,8 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
     private fun resetTableElements() {
         bumperFlash.clear()
         slingshotFlash.clear()
+        vukFlash.clear()
+        standupFlash.clear()
         solenoidCooldowns.clear()
         rolloverLit.clear()
         targetDropped.clear()
@@ -186,6 +218,12 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
         spinnerSpeed.clear()
         rolloverInside.clear()
         spinnerInside.clear()
+        captiveStates.clear()
+        for (cb in table.captiveBalls) {
+            val diff = cb.targetPos - cb.restPos
+            val len = diff.len().coerceAtLeast(18f)
+            captiveStates.add(CaptiveBallState(cb, diff.normalized(), len))
+        }
         table.rollovers.forEach { rolloverLit[it.id] = false }
         table.dropTargets.forEach { targetDropped[it.id] = false }
         table.spinners.forEach {
@@ -205,7 +243,7 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
 
     fun togglePause() {
         phase = when (phase) {
-            Phase.PLAYING -> Phase.PAUSED
+            Phase.READY, Phase.PLAYING -> Phase.PAUSED
             Phase.PAUSED -> if (isLaunchAvailable() && balls.size == 1) Phase.READY else Phase.PLAYING
             else -> phase
         }
@@ -279,6 +317,7 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
         val subDt = clampedDt / SUBSTEPS
         for (stepIdx in 0 until SUBSTEPS) {
             updateFlippers(subDt)
+            updateCaptiveBallsSubstep(subDt)
             updateBallsSubstep(subDt)
             resolveBallToBallCollisions()
         }
@@ -311,6 +350,25 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
             val e = sIter.next()
             val v = e.value - dt * 5.5f
             if (v <= 0f) sIter.remove() else e.setValue(v)
+        }
+        val vIter = vukFlash.entries.iterator()
+        while (vIter.hasNext()) {
+            val e = vIter.next()
+            val v = e.value - dt * 3.5f
+            if (v <= 0f) vIter.remove() else e.setValue(v)
+        }
+        val stIter = standupFlash.entries.iterator()
+        while (stIter.hasNext()) {
+            val e = stIter.next()
+            val v = e.value - dt * 4.5f
+            if (v <= 0f) stIter.remove() else e.setValue(v)
+        }
+        if (kickbackFlash > 0f) {
+            kickbackFlash = (kickbackFlash - dt * 3.2f).coerceAtLeast(0f)
+        }
+        for (cb in captiveStates) {
+            if (cb.targetFlash > 0f) cb.targetFlash = (cb.targetFlash - dt * 4.5f).coerceAtLeast(0f)
+            if (cb.targetCooldown > 0f) cb.targetCooldown = (cb.targetCooldown - dt).coerceAtLeast(0f)
         }
         val cIter = solenoidCooldowns.entries.iterator()
         while (cIter.hasNext()) {
@@ -390,10 +448,104 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
             val ball = balls[idx]
             if (ball.portalCooldown > 0f) ball.portalCooldown = (ball.portalCooldown - dt).coerceAtLeast(0f)
             if (ball.rampCooldown > 0f) ball.rampCooldown = (ball.rampCooldown - dt).coerceAtLeast(0f)
+            if (ball.sinkholeCooldown > 0f) ball.sinkholeCooldown = (ball.sinkholeCooldown - dt).coerceAtLeast(0f)
+            if (ball.vukCooldown > 0f) ball.vukCooldown = (ball.vukCooldown - dt).coerceAtLeast(0f)
 
             // 1. Elevated wireform ramp traversal
             if (ball.activeRampId != null) {
                 stepBallOnRamp(ball, dt)
+                continue
+            }
+
+            // 1a. Vertical Up-Kicker (VUK) scoop capture & launch (onto playfield OR up onto elevated ramp!)
+            if (ball.vukHoldTimer > 0f) {
+                val vuk = table.vuks.firstOrNull { it.id == ball.heldVukId }
+                if (vuk != null) {
+                    val progress = 1f - (ball.vukHoldTimer / vuk.holdDuration).coerceIn(0f, 1f)
+                    ball.x += (vuk.x - ball.x) * min(1f, dt * 20f)
+                    ball.y += (vuk.y - ball.y) * min(1f, dt * 20f)
+                    vukFlash[vuk.id] = 0.55f + 0.45f * progress
+                    val targetRamp = vuk.targetRampId?.let { rid -> table.ramps.firstOrNull { it.id == rid } }
+                    ball.elevation = if (progress < 0.72f) {
+                        -0.14f * (progress / 0.72f)
+                    } else if (targetRamp != null) {
+                        val popT = (progress - 0.72f) / 0.28f
+                        -0.14f + (targetRamp.peakElevation * 0.45f + 0.14f) * popT
+                    } else {
+                        -0.14f * (1f - (progress - 0.72f) / 0.28f)
+                    }
+                }
+                ball.vukHoldTimer -= dt
+                if (ball.vukHoldTimer <= 0f) {
+                    ball.heldVukId = null
+                    if (vuk != null) {
+                        vukFlash[vuk.id] = 1f
+                        if (vuk.rearmsKickback && table.kickback != null) kickbackArmed = true
+                        val targetRamp = vuk.targetRampId?.let { rid -> table.ramps.firstOrNull { it.id == rid } }
+                        if (targetRamp != null) {
+                            // Launch ball vertically UP onto the elevated wireform ramp!
+                            ball.activeRampId = targetRamp.id
+                            ball.rampArcDist = 0f
+                            ball.vukCooldown = 1.1f
+                            ball.trail.clear()
+                            showBanner("¡VUK → ${targetRamp.label}!")
+                            pendingEvents.add(GameEvent.VukLaunched(vuk.id, vuk.label, vuk.x, vuk.y, 0, toRamp = true))
+                        } else {
+                            val dir = vuk.ejectDir.normalized()
+                            ball.vx = dir.x * vuk.ejectSpeed
+                            ball.vy = dir.y * vuk.ejectSpeed
+                            ball.x = vuk.x + dir.x * (vuk.radius + BALL_RADIUS + 4f)
+                            ball.y = vuk.y + dir.y * (vuk.radius + BALL_RADIUS + 4f)
+                            ball.elevation = 0f
+                            ball.vukCooldown = 0.90f
+                            ball.trail.clear()
+                            pendingEvents.add(GameEvent.VukLaunched(vuk.id, vuk.label, vuk.x, vuk.y, 0, toRamp = false))
+                        }
+                        if (vuk.triggersMultiball) maybeTriggerMultiball()
+                    }
+                }
+                continue
+            }
+
+            // 1b. Underground sinkhole / subway tunnel capture & eject
+            if (ball.sinkholeHoldTimer > 0f) {
+                val hole = table.sinkholes.firstOrNull { it.id == ball.heldSinkholeId }
+                if (hole != null) {
+                    val progress = 1f - (ball.sinkholeHoldTimer / hole.holdDuration).coerceIn(0f, 1f)
+                    if (progress < 0.35f) {
+                        // Drop down into pit
+                        ball.x += (hole.x - ball.x) * min(1f, dt * 20f)
+                        ball.y += (hole.y - ball.y) * min(1f, dt * 20f)
+                        ball.elevation = -0.32f * (progress / 0.35f)
+                    } else if (progress < 0.75f) {
+                        // Travel underground to exit coordinates
+                        val t = (progress - 0.35f) / 0.40f
+                        ball.x = hole.x + (hole.exitX - hole.x) * t
+                        ball.y = hole.y + (hole.exitY - hole.y) * t
+                        ball.elevation = -0.32f
+                    } else {
+                        // Rise up toward exit hole
+                        val t = (progress - 0.75f) / 0.25f
+                        ball.x = hole.exitX
+                        ball.y = hole.exitY
+                        ball.elevation = -0.32f * (1f - t)
+                    }
+                }
+                ball.sinkholeHoldTimer -= dt
+                if (ball.sinkholeHoldTimer <= 0f) {
+                    ball.heldSinkholeId = null
+                    ball.elevation = 0f
+                    if (hole != null) {
+                        val dir = hole.exitDir.normalized()
+                        ball.vx = dir.x * hole.exitSpeed
+                        ball.vy = dir.y * hole.exitSpeed
+                        ball.x = hole.exitX + dir.x * (hole.radius + BALL_RADIUS + 4f)
+                        ball.y = hole.exitY + dir.y * (hole.radius + BALL_RADIUS + 4f)
+                        ball.sinkholeCooldown = 0.90f
+                        ball.trail.clear()
+                        if (hole.triggersMultiball) maybeTriggerMultiball()
+                    }
+                }
                 continue
             }
 
@@ -420,10 +572,31 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
                 continue
             }
 
-            // 3. Integrate 6.5° slope gravity & gentle rolling drag
+            // 3. Integrate 6.5° slope gravity, inclined plane zones, & frame-rate-independent rolling drag
             ball.vy += GRAVITY * dt
-            ball.vx *= ROLLING_DRAG
-            ball.vy *= ROLLING_DRAG
+            var targetElev = 0f
+            if (!ball.inPlungerLane) {
+                for (sz in table.slopeZones) {
+                    val halfW = sz.width * 0.5f
+                    val halfH = sz.height * 0.5f
+                    if (ball.x in (sz.x - halfW)..(sz.x + halfW) && ball.y in (sz.y - halfH)..(sz.y + halfH)) {
+                        ball.vx += sz.forceX * dt
+                        ball.vy += sz.forceY * dt
+                        // Smoothly compute height along the inclined plane (higher on the uphill side opposite the slope force)
+                        val fLen = sqrt(sz.forceX * sz.forceX + sz.forceY * sz.forceY).coerceAtLeast(1f)
+                        val ux = -sz.forceX / fLen
+                        val uy = -sz.forceY / fLen
+                        val relX = (ball.x - sz.x) / halfW.coerceAtLeast(1f)
+                        val relY = (ball.y - sz.y) / halfH.coerceAtLeast(1f)
+                        val frac = ((relX * ux + relY * uy) * 0.5f + 0.5f).coerceIn(0f, 1f)
+                        targetElev = max(targetElev, sz.peakHeight * frac)
+                    }
+                }
+            }
+            ball.elevation += (targetElev - ball.elevation) * min(1f, dt * 18f)
+            val drag = exp(-ROLLING_DRAG_RATE * dt)
+            ball.vx *= drag
+            ball.vy *= drag
 
             val speedSq = ball.vx * ball.vx + ball.vy * ball.vy
             if (speedSq > MAX_BALL_SPEED * MAX_BALL_SPEED) {
@@ -462,14 +635,14 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
             table.bashToy?.let { bt -> collideBallWithBashToy(ball, bt) }
             table.magnet?.let { mag -> applyMagnetForce(ball, mag, dt) }
 
-            // 5. Flippers (main left/right + optional upper mini-flipper)
+            // 5. Flippers (per-table main left/right geometry + optional upper mini-flipper)
             collideBallWithFlipper(
-                ball, Vec2(TableCatalog.LEFT_FLIPPER_X, TableCatalog.FLIPPER_Y),
-                TableCatalog.FLIPPER_LEN, leftFlipperAngle, leftFlipperOmega
+                ball, Vec2(table.leftFlipperX, table.leftFlipperY),
+                table.flipperLen, leftFlipperAngle, leftFlipperOmega
             )
             collideBallWithFlipper(
-                ball, Vec2(TableCatalog.RIGHT_FLIPPER_X, TableCatalog.FLIPPER_Y),
-                TableCatalog.FLIPPER_LEN, rightFlipperAngle, rightFlipperOmega
+                ball, Vec2(table.rightFlipperX, table.rightFlipperY),
+                table.flipperLen, rightFlipperAngle, rightFlipperOmega
             )
             table.upperFlipper?.let { uf ->
                 collideBallWithFlipper(ball, uf.pivot, uf.length, upperFlipperAngle, upperFlipperOmega)
@@ -481,12 +654,22 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
             for (target in table.dropTargets) {
                 if (targetDropped[target.id] != true) collideBallWithDropTarget(ball, target)
             }
+            for (st in table.standupTargets) collideBallWithStandupTarget(ball, st)
+            for (cb in captiveStates) collideBallWithCaptiveBall(ball, cb)
             for (rollover in table.rollovers) checkRollover(ball, rollover)
             for (ramp in table.ramps) {
                 if (checkRampEntry(ball, ramp)) break
             }
             if (ball.isOnRamp) continue
+            for (vuk in table.vuks) {
+                if (checkVuk(ball, vuk)) break
+            }
+            if (ball.isInVuk) continue
             for (portal in table.portals) checkPortal(ball, portal)
+            for (hole in table.sinkholes) {
+                if (checkSinkhole(ball, hole)) break
+            }
+            if (ball.isInSinkhole) continue
             for (saucer in table.saucers) checkSaucer(ball, saucer)
             for (spinner in table.spinners) checkSpinner(ball, spinner)
 
@@ -497,8 +680,9 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
                     val dy = ball.y - kb.y
                     if (dx * dx + dy * dy < (kb.radius + BALL_RADIUS) * (kb.radius + BALL_RADIUS) && ball.vy > 0f) {
                         ball.vy = -max(kb.kickSpeed, 1080f)
-                        ball.vx = 210f
+                        ball.vx = if (kb.x < TableCatalog.PLAY_CENTER_X) 210f else -210f
                         kickbackArmed = false
+                        kickbackFlash = 1f
                         showBanner("¡KICKBACK SALVADO!")
                         pendingEvents.add(GameEvent.KickbackSaved(kb.x, kb.y))
                     }
@@ -697,13 +881,19 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
             ball.vx += nx * j
             ball.vy += ny * j
 
-            // Rubber sleeve tangential grip transfers controlled directional spin
+            // True Coulomb tangential friction proportional to normal impulse (frame-rate independent!).
+            // Allows crisp rubber spin on swings while letting balls roll smoothly down resting flippers
+            // without ever pausing or sticking at 60/90/120Hz.
             val tx = -ny
             val ty = nx
             val relVt = relVx * tx + relVy * ty
-            val grip = if (swinging) 0.14f else 0.18f
-            ball.vx -= tx * relVt * grip
-            ball.vy -= ty * relVt * grip
+            val mu = if (swinging) 0.12f else 0.05f
+            val fric = (mu * abs(j)).coerceAtMost(abs(relVt) * 0.30f)
+            if (abs(relVt) > 1e-3f) {
+                val sign = if (relVt > 0f) 1f else -1f
+                ball.vx -= tx * sign * fric
+                ball.vy -= ty * sign * fric
+            }
         }
     }
 
@@ -818,8 +1008,7 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
         if (align < 0.45f) return false
 
         ball.activeRampId = ramp.id
-        ball.rampSegIdx = 0
-        ball.rampSegT = 0f
+        ball.rampArcDist = 0f
         val pts = addScore(ramp.points)
         showBanner("¡${ramp.label}! +$pts")
         pendingEvents.add(GameEvent.RampShot(ramp.id, ramp.label, ramp.entryPos.x, ramp.entryPos.y, pts))
@@ -828,40 +1017,45 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
 
     private fun stepBallOnRamp(ball: Ball, dt: Float) {
         val ramp = table.ramps.firstOrNull { it.id == ball.activeRampId }
-        if (ramp == null || ramp.path.size < 2) {
+        val samples = if (ramp != null) RampSpline.sample(ramp) else emptyList()
+        if (ramp == null || samples.size < 2) {
             ball.activeRampId = null
+            ball.elevation = 0f
             return
         }
-        val travelSpeed = 620f
-        var remaining = travelSpeed * dt
-        while (remaining > 0f && ball.rampSegIdx < ramp.path.size - 1) {
-            val p0 = ramp.path[ball.rampSegIdx]
-            val p1 = ramp.path[ball.rampSegIdx + 1]
-            val segLen = (p1 - p0).len().coerceAtLeast(1f)
-            val distLeftInSeg = segLen * (1f - ball.rampSegT)
-            if (remaining < distLeftInSeg) {
-                ball.rampSegT += remaining / segLen
-                remaining = 0f
-            } else {
-                remaining -= distLeftInSeg
-                ball.rampSegIdx++
-                ball.rampSegT = 0f
-            }
+        val totalLen = samples.last().arcDist.coerceAtLeast(1f)
+        // Slight natural speed variation: climbs slightly slower uphill, accelerates smoothly downhill!
+        val frac = (ball.rampArcDist / totalLen).coerceIn(0f, 1f)
+        val travelSpeed = when {
+            frac < 0.25f -> 560f
+            frac > 0.75f -> 690f
+            else -> 620f
         }
-        if (ball.rampSegIdx >= ramp.path.size - 1) {
-            val end = ramp.path.last()
+        ball.rampArcDist += travelSpeed * dt
+        if (ball.rampArcDist >= totalLen) {
+            val end = samples.last()
             ball.x = end.x
             ball.y = end.y
             ball.vx = ramp.exitVel.x
             ball.vy = ramp.exitVel.y
             ball.activeRampId = null
+            ball.elevation = 0f
             ball.rampCooldown = 1.0f
-        } else {
-            val p0 = ramp.path[ball.rampSegIdx]
-            val p1 = ramp.path[ball.rampSegIdx + 1]
-            ball.x = p0.x + (p1.x - p0.x) * ball.rampSegT
-            ball.y = p0.y + (p1.y - p0.y) * ball.rampSegT
+            return
         }
+
+        // Interpolate smoothly along the exact Catmull-Rom spline samples
+        var idx = 0
+        while (idx < samples.size - 2 && samples[idx + 1].arcDist < ball.rampArcDist) {
+            idx++
+        }
+        val s0 = samples[idx]
+        val s1 = samples[idx + 1]
+        val span = (s1.arcDist - s0.arcDist).coerceAtLeast(0.001f)
+        val t = ((ball.rampArcDist - s0.arcDist) / span).coerceIn(0f, 1f)
+        ball.x = s0.x + (s1.x - s0.x) * t
+        ball.y = s0.y + (s1.y - s0.y) * t
+        ball.elevation = s0.elevation + (s1.elevation - s0.elevation) * t
     }
 
     private fun collideBallWithDropTarget(ball: Ball, target: DropTargetDef) {
@@ -950,6 +1144,152 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
         }
     }
 
+    private fun updateCaptiveBallsSubstep(dt: Float) {
+        val drag = exp(-0.18f * dt)
+        for (cb in captiveStates) {
+            // Natural gravity projection along corridor axis (pulls captive ball back toward restPos)
+            cb.vel += (GRAVITY * cb.axis.y) * dt
+            cb.vel *= drag
+            cb.s += cb.vel * dt
+
+            if (cb.s >= cb.laneLen) {
+                val impactSpd = cb.vel
+                cb.s = cb.laneLen
+                cb.vel = -abs(impactSpd) * 0.55f
+                if (impactSpd > 80f && cb.targetCooldown <= 0f) {
+                    cb.targetCooldown = 0.30f
+                    cb.targetFlash = 1f
+                    val pts = addScore(cb.def.targetPoints)
+                    if (cb.def.rearmsKickback && table.kickback != null) kickbackArmed = true
+                    showBanner("¡${cb.def.label}! +$pts")
+                    pendingEvents.add(GameEvent.CaptiveTargetHit(cb.def.id, cb.def.label, cb.def.targetPos.x, cb.def.targetPos.y, pts))
+                }
+            } else if (cb.s <= 0f) {
+                cb.s = 0f
+                if (cb.vel < 0f) {
+                    cb.vel = if (abs(cb.vel) > 55f) abs(cb.vel) * 0.25f else 0f
+                }
+            }
+        }
+    }
+
+    private fun collideBallWithCaptiveBall(ball: Ball, cb: CaptiveBallState) {
+        val cbx = cb.x
+        val cby = cb.y
+        val dx = ball.x - cbx
+        val dy = ball.y - cby
+        val minDist = BALL_RADIUS * 2f
+        val distSq = dx * dx + dy * dy
+        if (distSq >= minDist * minDist || distSq < 1e-6f) return
+
+        val dist = sqrt(distSq)
+        val nx = dx / dist
+        val ny = dy / dist
+        val pen = minDist - dist
+        ball.x += nx * pen
+        ball.y += ny * pen
+
+        val cbVx = cb.axis.x * cb.vel
+        val cbVy = cb.axis.y * cb.vel
+        val relVx = ball.vx - cbVx
+        val relVy = ball.vy - cbVy
+        val relVn = relVx * nx + relVy * ny
+        if (relVn < 0f) {
+            val e = 0.88f
+            val j = -(1f + e) * relVn * 0.5f
+            ball.vx += nx * j
+            ball.vy += ny * j
+            // Transfer elastic steel-on-steel impulse straight along the captive corridor axis!
+            val impAlongAxis = -(nx * cb.axis.x + ny * cb.axis.y) * j * 1.25f
+            cb.vel = (cb.vel + impAlongAxis).coerceIn(-1100f, 1100f)
+
+            val cdKey = "cb_${cb.def.id}"
+            if ((solenoidCooldowns[cdKey] ?: 0f) <= 0f && relVn < -70f) {
+                solenoidCooldowns[cdKey] = 0.16f
+                val pts = addScore(cb.def.hitPoints)
+                pendingEvents.add(GameEvent.TargetHit(cb.def.id, cbx, cby, pts))
+            }
+        }
+    }
+
+    private fun collideBallWithStandupTarget(ball: Ball, st: StandupTargetDef) {
+        val ab = st.b - st.a
+        val abLenSq = ab.lenSq()
+        if (abLenSq < 1e-6f) return
+        val ap = Vec2(ball.x - st.a.x, ball.y - st.a.y)
+        val t = (ap.dot(ab) / abLenSq).coerceIn(0f, 1f)
+        val closest = st.a + ab * t
+        val dx = ball.x - closest.x
+        val dy = ball.y - closest.y
+        val minDist = BALL_RADIUS + 5.5f
+        val distSq = dx * dx + dy * dy
+        if (distSq >= minDist * minDist || distSq < 1e-8f) return
+
+        val dist = sqrt(distSq)
+        val nx = dx / dist
+        val ny = dy / dist
+        ball.x += nx * (minDist - dist)
+        ball.y += ny * (minDist - dist)
+
+        val vn = ball.vx * nx + ball.vy * ny
+        if (vn < 0f) {
+            val e = effectiveRestitution(SurfaceMaterial.RUBBER_BAND.restitution, -vn)
+            val impulse = -(1f + e) * vn
+            ball.vx += nx * impulse
+            ball.vy += ny * impulse
+
+            val cdKey = "st_${st.id}"
+            if ((solenoidCooldowns[cdKey] ?: 0f) <= 0f && vn < -55f) {
+                solenoidCooldowns[cdKey] = 0.22f
+                standupFlash[st.id] = 1f
+                val midX = (st.a.x + st.b.x) * 0.5f
+                val midY = (st.a.y + st.b.y) * 0.5f
+                val pts = addScore(st.points)
+                val rearmed = st.rearmsKickback && table.kickback != null && !kickbackArmed
+                if (st.rearmsKickback && table.kickback != null) kickbackArmed = true
+                if (rearmed) showBanner("¡KICKBACK REARMADO!")
+                pendingEvents.add(GameEvent.StandupHit(st.id, st.label, midX, midY, pts, rearmed))
+            }
+        }
+    }
+
+    private fun checkVuk(ball: Ball, vuk: VukDef): Boolean {
+        if (ball.vukHoldTimer > 0f || ball.vukCooldown > 0f || ball.inPlungerLane) return false
+        val dx = ball.x - vuk.x
+        val dy = ball.y - vuk.y
+        if (dx * dx + dy * dy < (vuk.radius * 0.90f) * (vuk.radius * 0.90f)) {
+            ball.vx = 0f
+            ball.vy = 0f
+            ball.vukHoldTimer = vuk.holdDuration
+            ball.heldVukId = vuk.id
+            vukFlash[vuk.id] = 1f
+            ball.trail.clear()
+            val pts = addScore(vuk.points)
+            showBanner("¡${vuk.label}! +$pts")
+            pendingEvents.add(GameEvent.VukLaunched(vuk.id, vuk.label, vuk.x, vuk.y, pts, vuk.targetRampId != null))
+            return true
+        }
+        return false
+    }
+
+    private fun checkSinkhole(ball: Ball, hole: SinkholeDef): Boolean {
+        if (ball.sinkholeHoldTimer > 0f || ball.sinkholeCooldown > 0f || ball.inPlungerLane) return false
+        val dx = ball.x - hole.x
+        val dy = ball.y - hole.y
+        if (dx * dx + dy * dy < (hole.radius * 0.90f) * (hole.radius * 0.90f)) {
+            ball.vx = 0f
+            ball.vy = 0f
+            ball.sinkholeHoldTimer = hole.holdDuration
+            ball.heldSinkholeId = hole.id
+            ball.trail.clear()
+            val pts = addScore(hole.points)
+            showBanner("¡${hole.label}! +$pts")
+            pendingEvents.add(GameEvent.SinkholeEntered(hole.id, hole.label, hole.x, hole.y, hole.exitX, hole.exitY, pts))
+            return true
+        }
+        return false
+    }
+
     private fun checkSaucer(ball: Ball, saucer: SaucerDef) {
         if (ball.saucerHoldTimer > 0f || ball.portalCooldown > 0f) return
         val dx = ball.x - saucer.x
@@ -984,7 +1324,7 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
             for (j in i + 1 until balls.size) {
                 val a = balls[i]
                 val b = balls[j]
-                if (a.saucerHoldTimer > 0f || b.saucerHoldTimer > 0f || a.isOnRamp || b.isOnRamp) continue
+                if (a.saucerHoldTimer > 0f || b.saucerHoldTimer > 0f || a.isInSinkhole || b.isInSinkhole || a.isInVuk || b.isInVuk || a.isOnRamp || b.isOnRamp) continue
                 val dx = b.x - a.x
                 val dy = b.y - a.y
                 val distSq = dx * dx + dy * dy

@@ -1,5 +1,7 @@
 package com.example.pinballtable
 
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.sqrt
 
 data class Vec2(val x: Float, val y: Float) {
@@ -55,6 +57,132 @@ data class RampDef(
     val path: List<Vec2>,
     val exitVel: Vec2,
     val points: Int = 1500,
+    val color: Int,
+    /** Peak height above playfield in 3D GL units (0.35 = mid-deck, 0.62 = high sky-bridge). */
+    val peakElevation: Float = 0.42f
+)
+
+/** Single pre-sampled point along a smooth Catmull-Rom 3D ramp centerline. */
+data class RampSample(
+    val x: Float,
+    val y: Float,
+    val elevation: Float,
+    val tx: Float,
+    val ty: Float,
+    val arcDist: Float
+)
+
+/**
+ * Shared Catmull-Rom spline sampler used identically by physics ([PinballEngine]),
+ * 2D projection ([PinballView]), and 3D continuous mesh generation ([Pinball3DRenderer]).
+ */
+object RampSpline {
+    private val cache = HashMap<String, List<RampSample>>()
+
+    fun sample(ramp: RampDef): List<RampSample> {
+        val key = "${ramp.id}_${ramp.path.size}_${ramp.peakElevation}"
+        cache[key]?.let { return it }
+        val pts = ramp.path
+        if (pts.size < 2) return emptyList()
+
+        val raw = ArrayList<Vec2>(pts.size * 12)
+        for (i in 0 until pts.size - 1) {
+            val p0 = pts[(i - 1).coerceAtLeast(0)]
+            val p1 = pts[i]
+            val p2 = pts[i + 1]
+            val p3 = pts[(i + 2).coerceAtMost(pts.size - 1)]
+            val subPerSeg = ((p2 - p1).len() / 12f).toInt().coerceIn(8, 48)
+            val steps = if (i == pts.size - 2) subPerSeg else subPerSeg - 1
+            for (s in 0..steps) {
+                val t = s.toFloat() / subPerSeg
+                val t2 = t * t
+                val t3 = t2 * t
+                val x = 0.5f * ((2f * p1.x) + (-p0.x + p2.x) * t +
+                    (2f * p0.x - 5f * p1.x + 4f * p2.x - p3.x) * t2 +
+                    (-p0.x + 3f * p1.x - 3f * p2.x + p3.x) * t3)
+                val y = 0.5f * ((2f * p1.y) + (-p0.y + p2.y) * t +
+                    (2f * p0.y - 5f * p1.y + 4f * p2.y - p3.y) * t2 +
+                    (-p0.y + 3f * p1.y - 3f * p2.y + p3.y) * t3)
+                raw.add(Vec2(x, y))
+            }
+        }
+
+        // Compute arc lengths
+        val dists = FloatArray(raw.size)
+        var total = 0f
+        for (i in 1 until raw.size) {
+            total += (raw[i] - raw[i - 1]).len()
+            dists[i] = total
+        }
+        val safeTotal = total.coerceAtLeast(1f)
+
+        // Smooth C1 cosine-bell elevation profile (flush entry/exit, zero slope discontinuities)
+        val rampUpFrac = 0.22f
+        val rampDownFrac = 0.22f
+        val samples = ArrayList<RampSample>(raw.size)
+        for (i in raw.indices) {
+            val u = (dists[i] / safeTotal).coerceIn(0f, 1f)
+            val profile = when {
+                u < rampUpFrac -> (0.5 * (1.0 - cos(PI * (u / rampUpFrac)))).toFloat()
+                u > 1f - rampDownFrac -> (0.5 * (1.0 - cos(PI * ((1f - u) / rampDownFrac)))).toFloat()
+                else -> 1f
+            }
+            val prev = raw[(i - 1).coerceAtLeast(0)]
+            val next = raw[(i + 1).coerceAtMost(raw.size - 1)]
+            val tang = (next - prev).normalized()
+            samples.add(
+                RampSample(
+                    x = raw[i].x,
+                    y = raw[i].y,
+                    elevation = ramp.peakElevation * profile,
+                    tx = tang.x,
+                    ty = tang.y,
+                    arcDist = dists[i]
+                )
+            )
+        }
+        cache[key] = samples
+        return samples
+    }
+}
+
+/**
+ * Inclined plane / banked ramp zone on the playfield that applies an extra directional gravity slope
+ * (e.g. uphill speed-check altar, banked ship deck, or angled side ramp feeding an upper flipper).
+ */
+data class SlopeZoneDef(
+    val id: String,
+    val label: String,
+    val x: Float,
+    val y: Float,
+    val width: Float,
+    val height: Float,
+    /** Extra acceleration (world px/s^2) applied while the ball rolls across this inclined plane. */
+    val forceX: Float,
+    val forceY: Float,
+    /** Visual tilt elevation in 3D GL units at the high end of the slope. */
+    val peakHeight: Float = 0.16f,
+    val color: Int
+)
+
+/**
+ * Deep recessed sinkhole / underground subway hole.
+ * Swallows the ball below the playfield (negative elevation), awards bonus/multiball,
+ * and ejects it either vertically from the same hole or out of a linked subterranean exit ([exitX], [exitY]).
+ */
+data class SinkholeDef(
+    val id: String,
+    val label: String,
+    val x: Float,
+    val y: Float,
+    val radius: Float = 20f,
+    val exitX: Float = x,
+    val exitY: Float = y,
+    val exitDir: Vec2,
+    val exitSpeed: Float = 620f,
+    val holdDuration: Float = 0.65f,
+    val points: Int = 1200,
+    val triggersMultiball: Boolean = false,
     val color: Int
 )
 
@@ -182,6 +310,54 @@ data class KickbackDef(
     val kickSpeed: Float = 820f
 )
 
+/**
+ * Vertical Up-Kicker (VUK) / Solenoid Kicker Scoop:
+ * Briefly captures the ball, charges a solenoid pulse, and either pops it vertically UP onto
+ * an elevated wireform ramp ([targetRampId]) or fires it back onto the playfield along [ejectDir].
+ */
+data class VukDef(
+    val id: String,
+    val label: String,
+    val x: Float,
+    val y: Float,
+    val radius: Float = 19f,
+    val holdDuration: Float = 0.50f,
+    val targetRampId: String? = null,
+    val ejectDir: Vec2 = Vec2(0f, 1f),
+    val ejectSpeed: Float = 660f,
+    val points: Int = 1000,
+    val rearmsKickback: Boolean = false,
+    val triggersMultiball: Boolean = false,
+    val color: Int
+)
+
+/**
+ * Captive Ball mechanism: a physical chrome ball trapped inside a short enclosed corridor
+ * ([restPos] -> [targetPos]). Struck by the active ball, it transfers momentum along the corridor
+ * to slam the end standup target, awarding bonus points and optionally re-arming the Kickback.
+ */
+data class CaptiveBallDef(
+    val id: String,
+    val label: String,
+    val restPos: Vec2,
+    val targetPos: Vec2,
+    val hitPoints: Int = 350,
+    val targetPoints: Int = 1500,
+    val rearmsKickback: Boolean = true,
+    val color: Int
+)
+
+/** Fixed illuminated standup target that rebounds crisply, flashes, and can re-arm the Kickback. */
+data class StandupTargetDef(
+    val id: String,
+    val label: String,
+    val a: Vec2,
+    val b: Vec2,
+    val points: Int = 450,
+    val rearmsKickback: Boolean = true,
+    val color: Int
+)
+
 data class TableTheme(
     val bgTop: Int,
     val bgBottom: Int,
@@ -207,6 +383,8 @@ data class TableDefinition(
     val theme: TableTheme,
     val walls: List<WallSegment>,
     val islands: List<PlayfieldIslandDef> = emptyList(),
+    val slopeZones: List<SlopeZoneDef> = emptyList(),
+    val sinkholes: List<SinkholeDef> = emptyList(),
     val posts: List<RubberPostDef> = emptyList(),
     val ramps: List<RampDef> = emptyList(),
     val upperFlipper: UpperFlipperDef? = null,
@@ -218,9 +396,17 @@ data class TableDefinition(
     val rollovers: List<RolloverDef>,
     val portals: List<PortalDef> = emptyList(),
     val saucers: List<SaucerDef> = emptyList(),
+    val vuks: List<VukDef> = emptyList(),
+    val captiveBalls: List<CaptiveBallDef> = emptyList(),
+    val standupTargets: List<StandupTargetDef> = emptyList(),
     val spinners: List<SpinnerDef> = emptyList(),
     val kickback: KickbackDef? = null,
-    val extraBallScore: Int = 25000
+    val extraBallScore: Int = 25000,
+    val leftFlipperX: Float = TableCatalog.LEFT_FLIPPER_X,
+    val rightFlipperX: Float = TableCatalog.RIGHT_FLIPPER_X,
+    val leftFlipperY: Float = TableCatalog.FLIPPER_Y,
+    val rightFlipperY: Float = TableCatalog.FLIPPER_Y,
+    val flipperLen: Float = TableCatalog.FLIPPER_LEN
 )
 
 sealed class GameEvent {
@@ -238,6 +424,10 @@ sealed class GameEvent {
     object BallSaved : GameEvent()
     data class PortalWarp(val fromX: Float, val fromY: Float, val toX: Float, val toY: Float, val points: Int) : GameEvent()
     data class SaucerHit(val id: String, val x: Float, val y: Float, val points: Int) : GameEvent()
+    data class SinkholeEntered(val id: String, val label: String, val fromX: Float, val fromY: Float, val toX: Float, val toY: Float, val points: Int) : GameEvent()
+    data class VukLaunched(val id: String, val label: String, val x: Float, val y: Float, val points: Int, val toRamp: Boolean) : GameEvent()
+    data class CaptiveTargetHit(val id: String, val label: String, val x: Float, val y: Float, val points: Int) : GameEvent()
+    data class StandupHit(val id: String, val label: String, val x: Float, val y: Float, val points: Int, val rearmedKickback: Boolean) : GameEvent()
     data class SpinnerTick(val x: Float, val y: Float, val points: Int) : GameEvent()
     data class KickbackSaved(val x: Float, val y: Float) : GameEvent()
     data class PlungerRelease(val power: Float) : GameEvent()

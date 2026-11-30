@@ -1,6 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Full-screen OpenGL ES 2.0 surface for the 3D demo activity. -->
-<android.opengl.GLSurfaceView xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/gl_surface"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="match_parent" />
+    android:layout_height="match_parent"
+    android:background="#070A12">
+
+    <android.opengl.GLSurfaceView
+        android:id="@+id/gl_surface"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <com.example.pinballtable.Pinball3DOverlayView
+        android:id="@+id/gl_overlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+</FrameLayout>

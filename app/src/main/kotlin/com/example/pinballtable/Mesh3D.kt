@@ -15,34 +15,38 @@ class Mesh3D {
     var program: Program? = null
         private set
     private var vbo = 0
+    private var vboDirty = true
 
     fun setVertexBuffer(buf: FloatBuffer, count: Int) {
         vertices = buf
         vertexCount = count
+        vboDirty = true
     }
 
     fun setProgram(p: Program) { program = p }
 
     fun draw() {
-        program?.use()
-        if (vertices == null || vertices.capacity() == 0) return
-        vertices.position(0)
+        val prog = program ?: return
+        prog.use()
+        if (vertices.capacity() == 0 || vertexCount <= 0) return
 
-        // VBO is created once and reused across draws (only re-buffered).
+        // VBO is created once and only re-uploaded when vertex data changes.
         if (vbo == 0) {
             val buf = java.nio.IntBuffer.allocate(1)
             GLES20.glGenBuffers(1, buf)
             vbo = buf.get(0)
-            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vbo)
+            vboDirty = true
+        }
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vbo)
+        if (vboDirty) {
+            vertices.position(0)
             GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, vertices.capacity() * 4, vertices, GLES20.GL_STATIC_DRAW)
-        } else {
-            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vbo)
-            GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, vertices.capacity() * 4, vertices, GLES20.GL_STATIC_DRAW)
+            vboDirty = false
         }
 
-        val posLoc = GLES20.glGetAttribLocation(program!!.handle, "a_Position")
-        val nrmLoc = GLES20.glGetAttribLocation(program!!.handle, "a_Normal")
-        val colLoc = GLES20.glGetAttribLocation(program!!.handle, "a_Color")
+        val posLoc = GLES20.glGetAttribLocation(prog.handle, "a_Position")
+        val nrmLoc = GLES20.glGetAttribLocation(prog.handle, "a_Normal")
+        val colLoc = GLES20.glGetAttribLocation(prog.handle, "a_Color")
         if (posLoc >= 0) {
             GLES20.glEnableVertexAttribArray(posLoc)
             GLES20.glVertexAttribPointer(posLoc, 3, GLES20.GL_FLOAT, false, 9 * 4, 0)

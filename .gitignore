@@ -59,6 +59,6 @@ Desktop.ini
 crashlytics-build.properties
 
 # Generated assets / image resources that are rebuilt
-*.png
-*.jpg
-*.gif
+/*.png
+/*.jpg
+/*.gif

@@ -78,8 +78,10 @@ object Geometry {
             val n = normals[fi]
             val c = colFace[fi]
             val a = im[0]; val b = im[1]; val cc = im[2]; val d = im[3]
-            addTriangle(tlist, corners, listOf(n), listOf(c), a, b, cc)
-            addTriangle(tlist, corners, listOf(n), listOf(c), b, d, cc)
+            val nList = List(corners.size) { n }
+            val cList = List(corners.size) { c }
+            addTriangle(tlist, corners, nList, cList, a, b, cc)
+            addTriangle(tlist, corners, nList, cList, b, d, cc)
         }
         return toBuffer(tlist)
     }

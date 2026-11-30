@@ -2,15 +2,18 @@ package com.example.pinballtable
 
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioTrack
+import android.os.Build
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.sin
 
 /**
  * Lightweight procedural retro pinball sound synthesizer (zero external audio files).
- * Plays short pre-synthesized PCM tones asynchronously on a single background thread.
+ * Plays short pre-synthesized PCM tones asynchronously with bounded polyphony (no lag buildup).
  */
 class SoundEngine {
 
@@ -18,7 +21,9 @@ class SoundEngine {
     var enabled: Boolean = true
 
     private val sampleRate = 22050
-    private val executor = Executors.newSingleThreadExecutor()
+    private val maxVoices = 4
+    private val activeVoices = AtomicInteger(0)
+    private val executor = Executors.newFixedThreadPool(maxVoices)
 
     private val bumperPcm by lazy { synthTone(660.0, 990.0, 75, 0.55) }
     private val slingshotPcm by lazy { synthTone(420.0, 780.0, 65, 0.50) }
@@ -49,6 +54,10 @@ class SoundEngine {
             is GameEvent.BallSaved -> saucerPcm
             is GameEvent.PortalWarp -> portalPcm
             is GameEvent.SaucerHit -> saucerPcm
+            is GameEvent.SinkholeEntered -> portalPcm
+            is GameEvent.VukLaunched -> plungerPcm
+            is GameEvent.CaptiveTargetHit -> multiballPcm
+            is GameEvent.StandupHit -> targetPcm
             is GameEvent.SpinnerTick -> spinnerPcm
             is GameEvent.KickbackSaved -> slingshotPcm
             is GameEvent.PlungerRelease -> plungerPcm
@@ -61,35 +70,59 @@ class SoundEngine {
     }
 
     private fun playPcm(data: ShortArray) {
-        executor.execute {
-            try {
-                val byteCount = data.size * 2
-                val track = AudioTrack.Builder()
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_GAME)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+        if (activeVoices.get() >= maxVoices) return
+        activeVoices.incrementAndGet()
+        try {
+            executor.execute {
+                var track: AudioTrack? = null
+                try {
+                    val byteCount = data.size * 2
+                    track = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        AudioTrack.Builder()
+                            .setAudioAttributes(
+                                AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_GAME)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                    .build()
+                            )
+                            .setAudioFormat(
+                                AudioFormat.Builder()
+                                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                    .setSampleRate(sampleRate)
+                                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                    .build()
+                            )
+                            .setBufferSizeInBytes(byteCount)
+                            .setTransferMode(AudioTrack.MODE_STATIC)
                             .build()
-                    )
-                    .setAudioFormat(
-                        AudioFormat.Builder()
-                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                            .setSampleRate(sampleRate)
-                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                            .build()
-                    )
-                    .setBufferSizeInBytes(byteCount)
-                    .setTransferMode(AudioTrack.MODE_STATIC)
-                    .build()
-                track.write(data, 0, data.size)
-                track.play()
-                val durationMs = (data.size * 1000L / sampleRate) + 30L
-                Thread.sleep(durationMs)
-                track.stop()
-                track.release()
-            } catch (_: Throwable) {
-                // Ignore audio hardware errors on headless/emulated devices
+                    } else {
+                        @Suppress("DEPRECATION")
+                        AudioTrack(
+                            AudioManager.STREAM_MUSIC,
+                            sampleRate,
+                            AudioFormat.CHANNEL_OUT_MONO,
+                            AudioFormat.ENCODING_PCM_16BIT,
+                            byteCount,
+                            AudioTrack.MODE_STATIC
+                        )
+                    }
+                    track.write(data, 0, data.size)
+                    track.play()
+                    val durationMs = (data.size * 1000L / sampleRate) + 30L
+                    Thread.sleep(durationMs)
+                    track.stop()
+                } catch (_: Throwable) {
+                    // Ignore audio hardware errors on headless/emulated devices
+                } finally {
+                    try {
+                        track?.release()
+                    } catch (_: Throwable) {
+                    }
+                    activeVoices.decrementAndGet()
+                }
             }
+        } catch (_: Throwable) {
+            activeVoices.decrementAndGet()
         }
     }
 

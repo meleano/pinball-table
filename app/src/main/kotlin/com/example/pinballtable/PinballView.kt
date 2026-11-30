@@ -70,6 +70,10 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
     private var overlayPrimaryBtn = RectF()
     private var overlaySecondaryBtn = RectF()
 
+    // Safe system bar insets (updated via WindowInsets for edge-to-edge Android 15+)
+    private var topInsetPx = 0f
+    private var bottomInsetPx = 0f
+
     // Scale from world (540x960) to screen boardRect
     private var scale = 1f
 
@@ -125,6 +129,30 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
         soundEngine.enabled = scoreStore.isSoundEnabled()
         hapticsEnabled = scoreStore.isHapticsEnabled()
         loadTable(TableCatalog.getById(scoreStore.getLastTableId()))
+
+        setOnApplyWindowInsetsListener { _, insets ->
+            val newTop: Float
+            val newBottom: Float
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val sys = insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+                newTop = sys.top.toFloat()
+                newBottom = sys.bottom.toFloat()
+            } else {
+                @Suppress("DEPRECATION")
+                newTop = insets.systemWindowInsetTop.toFloat()
+                @Suppress("DEPRECATION")
+                newBottom = insets.systemWindowInsetBottom.toFloat()
+            }
+            if (newTop != topInsetPx || newBottom != bottomInsetPx) {
+                topInsetPx = newTop
+                bottomInsetPx = newBottom
+                if (width > 0 && height > 0) {
+                    updateLayoutRects(width, height)
+                    invalidate()
+                }
+            }
+            insets
+        }
     }
 
     fun loadTable(table: TableDefinition) {
@@ -161,6 +189,7 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        requestApplyInsets()
         resumeGame()
     }
 
@@ -177,19 +206,25 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
+        updateLayoutRects(w, h)
+    }
+
+    private fun updateLayoutRects(w: Int, h: Int) {
+        if (w <= 0 || h <= 0) return
         val fw = w.toFloat()
         val fh = h.toFloat()
+        val dp = resources.displayMetrics.density
 
-        // Safe top inset for status bar + slim arcade HUD
-        val topPad = getStatusBarHeight().coerceIn(36f, 110f)
-        val hudH = (fh * 0.062f).coerceIn(82f, 128f)
-        val bottomInset = (fh * 0.018f).coerceIn(16f, 44f)
+        // Safe top & bottom insets for status bar / cutout / navigation bar
+        val topPad = if (topInsetPx > 0f) topInsetPx else getStatusBarHeight().coerceIn(24f * dp, 48f * dp)
+        val bottomInset = if (bottomInsetPx > 0f) bottomInsetPx + 4f * dp else (16f * dp).coerceAtLeast(fh * 0.018f)
+        val hudH = (56f * dp).coerceIn(fh * 0.058f, fh * 0.088f)
 
         hudRect = RectF(0f, topPad, fw, topPad + hudH)
 
         // Playfield fills ALL remaining vertical space below HUD (NO separate button bar!)
-        val availW = fw - 8f
-        val availH = (fh - hudRect.bottom - bottomInset - 4f).coerceAtLeast(120f)
+        val availW = (fw - 4f * dp).coerceAtLeast(100f)
+        val availH = (fh - hudRect.bottom - bottomInset - 2f * dp).coerceAtLeast(120f)
         scale = min(availW / PinballEngine.WORLD_W, availH / PinballEngine.WORLD_H)
         val bw = PinballEngine.WORLD_W * scale
         val bh = PinballEngine.WORLD_H * scale
@@ -197,25 +232,25 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
         val by = hudRect.bottom + (availH - bh) / 2f
         boardRect = RectF(bx, by, bx + bw, by + bh)
 
-        // Top HUD buttons
-        val btnH = hudH * 0.64f
+        // Top HUD buttons laid out right-to-left with ergonomic dp sizing so they never overlap score text
+        val btnH = (hudH * 0.66f).coerceIn(32f * dp, 44f * dp)
         val btnTop = hudRect.centerY() - btnH / 2f
-        val pauseW = btnH * 1.05f
-        val soundW = btnH * 1.05f
-        val tablesW = (fw * 0.22f).coerceIn(115f, 210f)
-        val bW = 46f
-        val bGap = 8f
-        btnTablesRect = RectF(12f, btnTop, 12f + bW, btnTop + btnH)
-        btnSoundRect = RectF(btnTablesRect.right + bGap, btnTop, btnTablesRect.right + bGap + bW, btnTop + btnH)
-        btnPauseRect = RectF(fw - 12f - bW * 2 - bGap, btnTop, fw - 12f - bW - bGap, btnTop + btnH)
-        btn3DRect = RectF(fw - 12f - bW, btnTop, fw - 12f, btnTop + btnH)
+        val marginR = 8f * dp
+        val bGap = 5f * dp
+        val iconBtnW = (36f * dp).coerceAtMost(fw * 0.10f)
+        val tablesBtnW = (58f * dp).coerceAtMost(fw * 0.17f)
+
+        btn3DRect = RectF(fw - marginR - iconBtnW, btnTop, fw - marginR, btnTop + btnH)
+        btnPauseRect = RectF(btn3DRect.left - bGap - iconBtnW, btnTop, btn3DRect.left - bGap, btnTop + btnH)
+        btnSoundRect = RectF(btnPauseRect.left - bGap - iconBtnW, btnTop, btnPauseRect.left - bGap, btnTop + btnH)
+        btnTablesRect = RectF(btnSoundRect.left - bGap - tablesBtnW, btnTop, btnSoundRect.left - bGap, btnTop + btnH)
 
         // Virtual control zones integrated directly into the bottom apron BELOW the flippers!
-        // Flippers sit at world y ≈ 845..880, so y = 885..960 is right beneath them inside the board.
+        // Flippers sit at world y ≈ 845..880, so y = 876..960 is right beneath them inside the board.
         val zoneTop = boardRect.top + 876f * scale
-        val zoneBot = (boardRect.bottom - 4f).coerceAtMost(fh - bottomInset)
-        val zonePad = 12f
-        val centerW = (boardRect.width() * 0.30f).coerceIn(140f, 310f)
+        val zoneBot = (boardRect.bottom - 2f * dp).coerceAtLeast(zoneTop + 34f * dp).coerceAtMost(fh - bottomInset + 2f * dp)
+        val zonePad = 6f * dp
+        val centerW = (boardRect.width() * 0.32f).coerceIn(100f * dp, 150f * dp)
         val centerX = boardRect.left + TableCatalog.PLAY_CENTER_X * scale
 
         launchZone = RectF(centerX - centerW / 2f, zoneTop, centerX + centerW / 2f, zoneBot)
@@ -224,11 +259,11 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
 
         // Overlay modal buttons
         val modalW = fw * 0.68f
-        val modalBtnH = (fh * 0.058f).coerceIn(70f, 108f)
+        val modalBtnH = (48f * dp).coerceIn(fh * 0.055f, fh * 0.085f)
         val cx = fw / 2f
-        val cy = boardRect.centerY() + 30f
+        val cy = boardRect.centerY() + 24f * dp
         overlayPrimaryBtn = RectF(cx - modalW / 2f, cy, cx + modalW / 2f, cy + modalBtnH)
-        overlaySecondaryBtn = RectF(cx - modalW / 2f, cy + modalBtnH + 18f, cx + modalW / 2f, cy + modalBtnH * 2f + 18f)
+        overlaySecondaryBtn = RectF(cx - modalW / 2f, cy + modalBtnH + 12f * dp, cx + modalW / 2f, cy + modalBtnH * 2f + 12f * dp)
     }
 
     private fun processGameEvents() {
@@ -277,6 +312,38 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
                     spawnSparks(ev.x, ev.y, Color.YELLOW, 15)
                     addPopup(ev.x, ev.y - 20f, "+${ev.points}", Color.YELLOW)
                     vibrate(20)
+                }
+                is GameEvent.SinkholeEntered -> {
+                    spawnSparks(ev.fromX, ev.fromY, engine.table.theme.accentSecondary, 16)
+                    spawnSparks(ev.toX, ev.toY, engine.table.theme.accentPrimary, 16)
+                    addPopup(ev.fromX, ev.fromY - 20f, "${ev.label} +${ev.points}", engine.table.theme.accentPrimary)
+                    vibrate(26)
+                }
+                is GameEvent.VukLaunched -> {
+                    spawnSparks(ev.x, ev.y, Color.YELLOW, 18)
+                    if (ev.points > 0) addPopup(ev.x, ev.y - 22f, "${ev.label} +${ev.points}", Color.YELLOW)
+                    vibrate(28)
+                }
+                is GameEvent.CaptiveTargetHit -> {
+                    spawnSparks(ev.x, ev.y, Color.YELLOW, 22)
+                    addPopup(ev.x, ev.y - 22f, "${ev.label} +${ev.points}", Color.YELLOW)
+                    vibrate(32)
+                }
+                is GameEvent.StandupHit -> {
+                    spawnSparks(ev.x, ev.y, engine.table.theme.accentPrimary, 10)
+                    val tag = if (ev.rearmedKickback) "KICKBACK! +${ev.points}" else "+${ev.points}"
+                    addPopup(ev.x, ev.y - 16f, tag, if (ev.rearmedKickback) 0xFF00E676.toInt() else engine.table.theme.accentPrimary)
+                    vibrate(14)
+                }
+                is GameEvent.BashToyHit -> {
+                    spawnSparks(ev.x, ev.y, engine.table.theme.accentPrimary, 14)
+                    addPopup(ev.x, ev.y - 22f, "${ev.hits}/${ev.maxHits} +${ev.points}", engine.table.theme.accentPrimary)
+                    vibrate(18)
+                }
+                is GameEvent.BashToyDestroyed -> {
+                    spawnSparks(ev.x, ev.y, Color.YELLOW, 26)
+                    addPopup(ev.x, ev.y - 26f, "¡${ev.label}! +${ev.bonus}", Color.YELLOW)
+                    vibrate(45)
                 }
                 is GameEvent.SpinnerTick -> addPopup(ev.x, ev.y - 14f, "+${ev.points}", 0xFF80DEEA.toInt())
                 is GameEvent.KickbackSaved -> {
@@ -353,57 +420,116 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
     // =========================================================================
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        if (engine.phase == PinballEngine.Phase.PAUSED) {
-            canvas.drawText("PAUSED", 6f, 22f, textPaint)
-        }
         canvas.drawColor(0xFF07090F.toInt())
 
+        // 1. Top arcade HUD
         drawTopHud(canvas)
+
+        // 2. Full vertical 9:16 pinball playfield
+        if (boardRect.width() > 0f && boardRect.height() > 0f) {
+            canvas.save()
+            canvas.clipRect(boardRect)
+            canvas.translate(boardRect.left, boardRect.top)
+            canvas.scale(scale, scale)
+            drawPlayfield(canvas)
+            canvas.restore()
+
+            // Subtle metallic cabinet border around playfield
+            strokePaint.color = (engine.table.theme.railColor and 0x00FFFFFF) or 0x55000000
+            strokePaint.strokeWidth = 2f
+            canvas.drawRect(boardRect, strokePaint)
+        }
+
+        // 3. Integrated bottom-apron multitouch controls (Left Flipper, Launch, Right Flipper)
+        drawIntegratedApronControls(canvas)
+
+        // 4. Pause / Game Over modal overlay
+        if (engine.phase == PinballEngine.Phase.PAUSED || engine.phase == PinballEngine.Phase.GAMEOVER) {
+            drawOverlay(canvas)
+        }
     }
+
     private fun drawTopHud(canvas: Canvas) {
+        val dp = resources.displayMetrics.density
         fillPaint.color = 0xFF101624.toInt()
         canvas.drawRect(0f, 0f, width.toFloat(), hudRect.bottom, fillPaint)
+        strokePaint.color = 0x33FFFFFF
+        strokePaint.strokeWidth = 1f * dp
+        canvas.drawLine(0f, hudRect.bottom, width.toFloat(), hudRect.bottom, strokePaint)
 
-        val leftX = 16f
-        val scoreSize = (hudRect.height() * 0.36f).coerceIn(22f, 42f)
-        val labelSize = (hudRect.height() * 0.19f).coerceIn(12f, 20f)
+        val leftX = 10f * dp
+        val rightLimit = (btnTablesRect.left - 8f * dp).coerceAtLeast(leftX + 40f * dp)
+        val availLeftW = rightLimit - leftX
 
+        val labelSize = (hudRect.height() * 0.21f).coerceIn(9.5f * dp, 13f * dp)
+        val scoreSize = (hudRect.height() * 0.40f).coerceIn(16f * dp, 24f * dp)
+
+        // Clip text cleanly inside the left HUD region so it can never overlap buttons
+        canvas.save()
+        canvas.clipRect(leftX, hudRect.top, rightLimit, hudRect.bottom)
+
+        // Top row: Table name (left) & Balls + Multiplier (right if space allows)
         textPaint.textAlign = Paint.Align.LEFT
         textPaint.textSize = labelSize
         textPaint.color = 0xFF90A4AE.toInt()
-        canvas.drawText(engine.table.name.uppercase(), leftX, hudRect.top + labelSize + 6f, textPaint)
+        val multStr = if (engine.multiplier > 1) " ${engine.multiplier}X" else ""
+        val ballsStr = "BOLAS:${engine.ballsRemaining}$multStr"
+        val ballsW = textPaint.measureText(ballsStr)
+        val maxNameW = (availLeftW - ballsW - 8f * dp).coerceAtLeast(40f * dp)
+        var titleText = engine.table.name.uppercase()
+        while (titleText.length > 4 && textPaint.measureText(titleText) > maxNameW) {
+            titleText = titleText.dropLast(1)
+        }
+        val topLineY = hudRect.top + hudRect.height() * 0.33f
+        canvas.drawText(titleText, leftX, topLineY, textPaint)
 
+        textPaint.textAlign = Paint.Align.RIGHT
+        textPaint.color = 0xFF80CBC4.toInt()
+        canvas.drawText(ballsStr, rightLimit, topLineY, textPaint)
+
+        // Bottom row: Score (left, bold gold) & High Score (right, compact)
+        val botLineY = hudRect.bottom - hudRect.height() * 0.16f
+        val scoreStr = String.format("%,d", engine.score)
+        textPaint.textAlign = Paint.Align.LEFT
         textPaint.textSize = scoreSize
         textPaint.color = 0xFFFFD54F.toInt()
-        canvas.drawText(String.format("%,d", engine.score), leftX, hudRect.bottom - 10f, textPaint)
+        canvas.drawText(scoreStr, leftX, botLineY, textPaint)
 
-        val midX = btnTablesRect.left - 14f
-        textPaint.textAlign = Paint.Align.RIGHT
-        textPaint.textSize = labelSize
-        textPaint.color = 0xFF80CBC4.toInt()
-        canvas.drawText("RÉCORD ${String.format("%,d", highScore)}", midX, hudRect.top + labelSize + 6f, textPaint)
+        val scoreW = textPaint.measureText(scoreStr)
+        val recStr = "REC ${String.format("%,d", highScore)}"
+        textPaint.textSize = (labelSize * 0.95f).coerceAtLeast(9f * dp)
+        if (scoreW + textPaint.measureText(recStr) + 8f * dp <= availLeftW) {
+            textPaint.textAlign = Paint.Align.RIGHT
+            textPaint.color = 0xB3FFFFFF.toInt()
+            canvas.drawText(recStr, rightLimit, botLineY - 2f * dp, textPaint)
+        }
 
-        textPaint.textSize = labelSize * 1.12f
-        textPaint.color = Color.WHITE
-        val multStr = if (engine.multiplier > 1) "  •  ${engine.multiplier}X" else ""
-        canvas.drawText("BOLAS: ${engine.ballsRemaining}$multStr", midX, hudRect.bottom - 12f, textPaint)
+        canvas.restore()
 
         drawHudButton(canvas, btnTablesRect, "MESAS", 0xFF1E293B.toInt(), engine.table.theme.accentPrimary)
         drawHudButton(canvas, btnSoundRect, if (soundEngine.enabled) "🔊" else "🔇", 0xFF1E293B.toInt(), Color.WHITE)
         drawHudButton(canvas, btnPauseRect, if (engine.phase == PinballEngine.Phase.PAUSED) "▶" else "❚❚", 0xFF1E293B.toInt(), Color.WHITE)
-        drawHudButton(canvas, btn3DRect, "3D", 0xFF1E293B.toInt(), Color.WHITE)
+        drawHudButton(canvas, btn3DRect, "3D", 0xFF1E293B.toInt(), 0xFF80D8FF.toInt())
     }
 
     private fun drawHudButton(canvas: Canvas, rect: RectF, label: String, bg: Int, fg: Int) {
+        val dp = resources.displayMetrics.density
         fillPaint.color = bg
-        canvas.drawRoundRect(rect, 12f, 12f, fillPaint)
+        canvas.drawRoundRect(rect, 8f * dp, 8f * dp, fillPaint)
         strokePaint.color = 0x55FFFFFF
-        strokePaint.strokeWidth = 2f
-        canvas.drawRoundRect(rect, 12f, 12f, strokePaint)
+        strokePaint.strokeWidth = 1.2f * dp
+        canvas.drawRoundRect(rect, 8f * dp, 8f * dp, strokePaint)
 
         textPaint.textAlign = Paint.Align.CENTER
         textPaint.color = fg
-        textPaint.textSize = (rect.height() * 0.42f).coerceIn(15f, 26f)
+        var ts = (rect.height() * 0.38f).coerceIn(10f * dp, 16f * dp)
+        textPaint.textSize = ts
+        val maxTextW = (rect.width() - 6f * dp).coerceAtLeast(10f)
+        val measured = textPaint.measureText(label)
+        if (measured > maxTextW && measured > 0f) {
+            ts *= maxTextW / measured
+            textPaint.textSize = ts
+        }
         val yOff = (textPaint.descent() + textPaint.ascent()) / 2f
         canvas.drawText(label, rect.centerX(), rect.centerY() - yOff, textPaint)
     }
@@ -417,8 +543,36 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
         val baseArt = TableArtRenderer.getOrRenderBaseArt(context, engine.table)
         canvas.drawBitmap(baseArt, null, RectF(0f, 0f, W, H), bmpPaint)
 
-        // 2. Dynamic center multiplier insert lights (2X, 3X, 4X, 5X)
+        // 2. Dynamic center multiplier insert lights (2X, 3X, 4X, 5X) & Ball Save indicator
         drawMultiplierInserts(canvas, t)
+        if (engine.ballSaveTimer > 0f) {
+            val blink = if (engine.ballSaveTimer < 2.5f) sin(animPhase * 18f) > 0f else sin(animPhase * 7f) > -0.3f
+            if (blink) {
+                val cx = TableCatalog.PLAY_CENTER_X
+                val cy = 790f
+                fillPaint.color = 0x4400E676
+                canvas.drawCircle(cx, cy, 24f, fillPaint)
+                fillPaint.color = 0xDD00E676.toInt()
+                canvas.drawCircle(cx, cy, 17f, fillPaint)
+                strokePaint.color = Color.WHITE
+                strokePaint.strokeWidth = 2f
+                canvas.drawCircle(cx, cy, 17f, strokePaint)
+                textPaint.textAlign = Paint.Align.CENTER
+                textPaint.textSize = 9.5f
+                textPaint.color = Color.BLACK
+                canvas.drawText("SAVE", cx, cy + 3.5f, textPaint)
+            }
+        }
+
+        // 2b. Inclined Planes (Slope Zones), Magnets, Sinkholes, VUKs, Captive Balls, Standup Targets & Sculpted Islands
+        drawSlopeZones(canvas)
+        drawMagnet(canvas)
+        drawSinkholes(canvas)
+        drawVuks(canvas)
+        drawPlayfieldIslands(canvas)
+        drawStandupTargets(canvas)
+        drawCaptiveBalls(canvas)
+        drawBashToy(canvas)
 
         // 3. One-way gate wire at top of shooter lane
         strokePaint.strokeCap = Paint.Cap.ROUND
@@ -508,19 +662,40 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
             canvas.drawCircle(sp.x + halfW + 4f, sp.y, 3.5f, fillPaint)
         }
 
-        // 8. Kickback saver indicator in left outlane
+        // 8. Mechanical Kickback saver assembly in outlane (plunger rod + coil + pulsing armed arrow)
         engine.table.kickback?.let { kb ->
-            if (engine.kickbackArmed) {
-                val pulse = 0.65f + 0.35f * sin(animPhase * 5f)
-                fillPaint.color = ((pulse * 90).toInt() shl 24) or 0x0000E676
-                canvas.drawCircle(kb.x, kb.y, kb.radius + 6f, fillPaint)
-                strokePaint.color = 0xFF00E676.toInt()
+            val flash = engine.kickbackFlash
+            val armed = engine.kickbackArmed
+            val thrust = flash * 26f
+
+            // Recessed coil plunger & spring beneath the kickback insert
+            val tipY = kb.y + 18f - thrust
+            val baseY = kb.y + 48f
+            strokePaint.color = 0xFF94A3B8.toInt()
+            strokePaint.strokeWidth = 2.6f
+            canvas.drawLine(kb.x, tipY, kb.x, baseY, strokePaint)
+            fillPaint.color = when {
+                flash > 0.1f -> Color.WHITE
+                armed -> 0xFF00E676.toInt()
+                else -> 0xFF475569.toInt()
+            }
+            canvas.drawRoundRect(RectF(kb.x - 9f, tipY - 5f, kb.x + 9f, tipY + 3f), 3f, 3f, fillPaint)
+
+            if (armed || flash > 0.05f) {
+                val pulse = 0.65f + 0.35f * sin(animPhase * 6f)
+                fillPaint.color = (((if (flash > 0.1f) 210f else pulse * 105f).toInt()) shl 24) or 0x0000E676
+                canvas.drawCircle(kb.x, kb.y, kb.radius + 7f + flash * 6f, fillPaint)
+                strokePaint.color = if (flash > 0.1f) Color.WHITE else 0xFF00E676.toInt()
                 strokePaint.strokeWidth = 3f
                 canvas.drawCircle(kb.x, kb.y, kb.radius, strokePaint)
                 textPaint.textAlign = Paint.Align.CENTER
                 textPaint.textSize = 14f
-                textPaint.color = 0xFF00E676.toInt()
+                textPaint.color = if (flash > 0.1f) Color.WHITE else 0xFF00E676.toInt()
                 canvas.drawText("▲", kb.x, kb.y + 5f, textPaint)
+            } else {
+                strokePaint.color = 0x5594A3B8
+                strokePaint.strokeWidth = 2f
+                canvas.drawCircle(kb.x, kb.y, kb.radius * 0.85f, strokePaint)
             }
         }
 
@@ -623,9 +798,9 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
         drawPlunger(canvas, t)
         drawRubberPosts(canvas)
 
-        // 13. Realistic 3D Tapered Bat Flippers (main + optional upper mini-flipper)
-        drawTaperedFlipper(canvas, TableCatalog.LEFT_FLIPPER_X, TableCatalog.FLIPPER_Y, TableCatalog.FLIPPER_LEN, engine.leftFlipperAngle, engine.leftFlipperPressed, t)
-        drawTaperedFlipper(canvas, TableCatalog.RIGHT_FLIPPER_X, TableCatalog.FLIPPER_Y, TableCatalog.FLIPPER_LEN, engine.rightFlipperAngle, engine.rightFlipperPressed, t)
+        // 13. Realistic 3D Tapered Bat Flippers (per-table geometry + optional upper mini-flipper)
+        drawTaperedFlipper(canvas, engine.table.leftFlipperX, engine.table.leftFlipperY, engine.table.flipperLen, engine.leftFlipperAngle, engine.leftFlipperPressed, t)
+        drawTaperedFlipper(canvas, engine.table.rightFlipperX, engine.table.rightFlipperY, engine.table.flipperLen, engine.rightFlipperAngle, engine.rightFlipperPressed, t)
         engine.table.upperFlipper?.let { uf ->
             val pressed = if (uf.isRightSide) engine.rightFlipperPressed else engine.leftFlipperPressed
             drawTaperedFlipper(canvas, uf.pivot.x, uf.pivot.y, uf.length, engine.upperFlipperAngle, pressed, t)
@@ -634,8 +809,11 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
         // 13b. Elevated 3D Wireform Ramps
         drawWireformRamps(canvas)
 
-        // 14. Chrome Pinballs with specular reflection & motion trail (elevated shadow when on ramp!)
+        // 14. Chrome Pinballs with specular reflection & motion trail (elevated shadow on ramps/slopes, sinks into holes!)
         for (ball in engine.balls) {
+            if (ball.elevation < -0.20f) continue // Deep inside underground tunnel
+            val elevFactor = ball.elevation.coerceIn(-0.25f, 0.70f)
+            val alphaBall = if (elevFactor < 0f) ((1f + elevFactor / 0.22f) * 255).toInt().coerceIn(40, 255) else 255
             var idx = 0
             val sz = ball.trail.size
             for (pt in ball.trail) {
@@ -645,11 +823,14 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
                 canvas.drawCircle(pt.x, pt.y, tr, fillPaint)
                 idx++
             }
-            val elev = if (ball.isOnRamp) 10f else 3f
-            val rDraw = if (ball.isOnRamp) PinballEngine.BALL_RADIUS * 1.15f else PinballEngine.BALL_RADIUS
-            fillPaint.color = if (ball.isOnRamp) 0x55000000 else 0x66000000
-            canvas.drawCircle(ball.x + elev, ball.y + elev + 1f, rDraw, fillPaint)
+            val elev = (3f + elevFactor * 16f).coerceAtLeast(1f)
+            val rDraw = PinballEngine.BALL_RADIUS * (1f + elevFactor * 0.34f).coerceIn(0.65f, 1.24f)
+            if (elevFactor >= -0.02f) {
+                fillPaint.color = if (ball.isOnRamp) 0x55000000 else 0x66000000
+                canvas.drawCircle(ball.x + elev, ball.y + elev + 1f, rDraw, fillPaint)
+            }
 
+            fillPaint.alpha = alphaBall
             fillPaint.shader = RadialGradient(
                 ball.x - 4.5f, ball.y - 4.5f, rDraw * 1.35f,
                 intArrayOf(Color.WHITE, 0xFFE2E8F0.toInt(), 0xFF64748B.toInt(), 0xFF1E293B.toInt()),
@@ -658,6 +839,7 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
             )
             canvas.drawCircle(ball.x, ball.y, rDraw, fillPaint)
             fillPaint.shader = null
+            fillPaint.alpha = 255
         }
 
         // 15. Sparks & floating score popups
@@ -687,6 +869,406 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
             textPaint.textSize = 26f
             textPaint.color = (alpha shl 24) or 0x00FFD54F
             canvas.drawText(msg, bRect.centerX(), bRect.centerY() + 9f, textPaint)
+        }
+    }
+
+    private fun drawSlopeZones(canvas: Canvas) {
+        for (sz in engine.table.slopeZones) {
+            val rect = RectF(sz.x - sz.width * 0.5f, sz.y - sz.height * 0.5f, sz.x + sz.width * 0.5f, sz.y + sz.height * 0.5f)
+            val fLen = kotlin.math.sqrt(sz.forceX * sz.forceX + sz.forceY * sz.forceY).coerceAtLeast(1f)
+            val dx = sz.forceX / fLen // downhill direction
+            val dy = sz.forceY / fLen
+            val elevPx = (sz.peakHeight * 42f).coerceIn(4f, 12f)
+
+            // 1. Directional cast shadow offset opposite to light (heavier on the elevated uphill edge)
+            val shRect = RectF(
+                rect.left + 3f + (-dx * elevPx * 0.45f).coerceAtLeast(0f),
+                rect.top + 4f + (-dy * elevPx * 0.45f).coerceAtLeast(0f),
+                rect.right + 4f + (-dx * elevPx * 0.45f).coerceAtLeast(0f),
+                rect.bottom + 5f + (-dy * elevPx * 0.45f).coerceAtLeast(0f)
+            )
+            fillPaint.color = 0x66000000
+            canvas.drawRoundRect(shRect, 10f, 10f, fillPaint)
+
+            // 2. Brushed sloped deck surface with realistic uphill-to-downhill illumination gradient
+            fillPaint.shader = LinearGradient(
+                sz.x - dx * sz.width * 0.5f, sz.y - dy * sz.height * 0.5f,
+                sz.x + dx * sz.width * 0.5f, sz.y + dy * sz.height * 0.5f,
+                intArrayOf(
+                    (lighten(sz.color) and 0x00FFFFFF) or 0x99000000.toInt(),
+                    (sz.color and 0x00FFFFFF) or 0x55000000,
+                    (darken(sz.color) and 0x00FFFFFF) or 0x26000000
+                ),
+                floatArrayOf(0f, 0.48f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawRoundRect(rect, 9f, 9f, fillPaint)
+            fillPaint.shader = null
+
+            // 3. Elevated side rails, stepped traction ribs & animated directional chevrons
+            val angleDeg = (kotlin.math.atan2(dy, dx) * 180.0 / PI).toFloat()
+            val runLen = kotlin.math.max(sz.width, sz.height) * 0.48f
+            val halfPerp = kotlin.math.min(sz.width, sz.height) * 0.44f
+            canvas.save()
+            canvas.clipRect(rect)
+            canvas.translate(sz.x, sz.y)
+            canvas.rotate(angleDeg)
+
+            // Metallic traction tread lines (closer spacing uphill to reinforce perspective slope)
+            strokePaint.color = 0x38FFFFFF
+            strokePaint.strokeWidth = 1.4f
+            var rx = -runLen
+            while (rx <= runLen) {
+                canvas.drawLine(rx, -halfPerp, rx, halfPerp, strokePaint)
+                rx += 12f
+            }
+
+            // Thick raised metallic lip on the high uphill edge
+            fillPaint.color = (lighten(sz.color) and 0x00FFFFFF) or 0xCC000000.toInt()
+            canvas.drawRect(-runLen, -halfPerp, -runLen + 5.5f, halfPerp, fillPaint)
+
+            // Animated glowing slope flow chevrons
+            val shift = ((animPhase * 28f) % 22f) - 11f
+            strokePaint.color = (lighten(sz.color) and 0x00FFFFFF) or 0xEE000000.toInt()
+            strokePaint.strokeWidth = 2.8f
+            for (k in -1..1) {
+                val cx = k * 22f + shift
+                canvas.drawLine(cx - 6f, -10f, cx + 5f, 0f, strokePaint)
+                canvas.drawLine(cx + 5f, 0f, cx - 6f, 10f, strokePaint)
+            }
+            canvas.restore()
+
+            // 4. Outer metallic frame bezel
+            strokePaint.color = 0x99CFD8DC.toInt()
+            strokePaint.strokeWidth = 2.4f
+            canvas.drawRoundRect(rect, 9f, 9f, strokePaint)
+        }
+    }
+
+    private fun drawMagnet(canvas: Canvas) {
+        val mag = engine.table.magnet ?: return
+        val pulse = 0.88f + 0.12f * sin(animPhase * 6f)
+        // Recessed metallic electromagnetic core plate
+        fillPaint.shader = RadialGradient(
+            mag.x, mag.y, mag.radius * pulse,
+            intArrayOf(
+                (mag.color and 0x00FFFFFF) or 0x66000000,
+                (mag.color and 0x00FFFFFF) or 0x24000000,
+                0x00000000
+            ),
+            floatArrayOf(0f, 0.65f, 1f), Shader.TileMode.CLAMP
+        )
+        canvas.drawCircle(mag.x, mag.y, mag.radius * pulse, fillPaint)
+        fillPaint.shader = null
+
+        // Brushed steel center magnet pole disc
+        fillPaint.shader = RadialGradient(
+            mag.x - 4f, mag.y - 4f, 16f,
+            intArrayOf(0xFFE2E8F0.toInt(), 0xFF64748B.toInt(), 0xFF1E293B.toInt()),
+            floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP
+        )
+        canvas.drawCircle(mag.x, mag.y, 13f, fillPaint)
+        fillPaint.shader = null
+
+        strokePaint.color = (mag.color and 0x00FFFFFF) or 0xDD000000.toInt()
+        strokePaint.strokeWidth = 2.6f
+        val startDeg = (animPhase * 220f) % 360f
+        for (ring in listOf(0.48f, 0.82f)) {
+            val r = mag.radius * ring
+            val arcRect = RectF(mag.x - r, mag.y - r, mag.x + r, mag.y + r)
+            canvas.drawArc(arcRect, startDeg, 95f, false, strokePaint)
+            canvas.drawArc(arcRect, startDeg + 180f, 95f, false, strokePaint)
+        }
+    }
+
+    private fun drawSinkholes(canvas: Canvas) {
+        for (h in engine.table.sinkholes) {
+            val hasTunnel = kotlin.math.abs(h.exitX - h.x) > 4f || kotlin.math.abs(h.exitY - h.y) > 4f
+            if (hasTunnel) {
+                // Subterranean conduit track indicator beneath playfield glass
+                strokePaint.color = 0x44000000
+                strokePaint.strokeWidth = 10f
+                canvas.drawLine(h.x, h.y, h.exitX, h.exitY, strokePaint)
+                strokePaint.color = (h.color and 0x00FFFFFF) or 0x66000000
+                strokePaint.strokeWidth = 3f
+                strokePaint.pathEffect = android.graphics.DashPathEffect(floatArrayOf(8f, 8f), -(animPhase * 28f))
+                canvas.drawLine(h.x, h.y, h.exitX, h.exitY, strokePaint)
+                strokePaint.pathEffect = null
+
+                // Subterranean exit hatch with metallic lip
+                val er = h.radius * 0.82f
+                fillPaint.color = 0xFF030408.toInt()
+                canvas.drawCircle(h.exitX, h.exitY, er, fillPaint)
+                strokePaint.color = 0xFF90A4AE.toInt()
+                strokePaint.strokeWidth = 3f
+                canvas.drawCircle(h.exitX, h.exitY, er, strokePaint)
+                strokePaint.color = h.color
+                strokePaint.strokeWidth = 1.5f
+                canvas.drawCircle(h.exitX, h.exitY, er + 3f, strokePaint)
+            }
+
+            // 1. Pulsing LED under-glow halo
+            val pulse = 0.6f + 0.4f * sin(animPhase * 5f)
+            fillPaint.color = (h.color and 0x00FFFFFF) or ((pulse * 95).toInt() shl 24)
+            canvas.drawCircle(h.x, h.y, h.radius + 8f, fillPaint)
+
+            // 2. Machined steel outer flange collar with top-left highlight & 4 rivets
+            fillPaint.shader = LinearGradient(
+                h.x - h.radius, h.y - h.radius, h.x + h.radius, h.y + h.radius,
+                0xFFE2E8F0.toInt(), 0xFF334155.toInt(), Shader.TileMode.CLAMP
+            )
+            canvas.drawCircle(h.x, h.y, h.radius + 3.5f, fillPaint)
+            fillPaint.shader = null
+
+            // 3. Recessed deep 3D pit (offset dark inner shadow creates genuine sunken depth!)
+            fillPaint.color = 0xFF020306.toInt()
+            canvas.drawCircle(h.x, h.y, h.radius - 1f, fillPaint)
+            fillPaint.shader = RadialGradient(
+                h.x + 4f, h.y + 4f, h.radius * 1.05f,
+                intArrayOf(0xFF000000.toInt(), 0xFF0D111C.toInt(), (h.color and 0x00FFFFFF) or 0xCC000000.toInt()),
+                floatArrayOf(0f, 0.72f, 1f), Shader.TileMode.CLAMP
+            )
+            canvas.drawCircle(h.x, h.y, h.radius - 1f, fillPaint)
+            fillPaint.shader = null
+
+            // 4. Curved metallic scoop hood on upper-back edge + mounting rivets
+            strokePaint.color = Color.WHITE
+            strokePaint.strokeWidth = 2.6f
+            val hoodRect = RectF(h.x - h.radius, h.y - h.radius, h.x + h.radius, h.y + h.radius)
+            canvas.drawArc(hoodRect, 200f, 140f, false, strokePaint)
+            fillPaint.color = 0xFFCFD8DC.toInt()
+            for (aDeg in listOf(45.0, 135.0, 225.0, 315.0)) {
+                val rad = aDeg * PI / 180.0
+                canvas.drawCircle(h.x + (cos(rad) * (h.radius + 1.8f)).toFloat(), h.y + (sin(rad) * (h.radius + 1.8f)).toFloat(), 2.1f, fillPaint)
+            }
+
+            textPaint.textAlign = Paint.Align.CENTER
+            textPaint.textSize = 9.5f
+            textPaint.color = h.color
+            val tag = if (h.triggersMultiball) "MULTI" else "HOLE"
+            canvas.drawText(tag, h.x, h.y + 3.5f, textPaint)
+        }
+    }
+
+    private fun drawVuks(canvas: Canvas) {
+        for (vuk in engine.table.vuks) {
+            val flash = engine.vukFlash[vuk.id] ?: 0f
+            val pulse = 0.65f + 0.35f * sin(animPhase * 7f)
+            // Solenoid halo
+            fillPaint.color = (vuk.color and 0x00FFFFFF) or (((pulse * 75f + flash * 140f).toInt().coerceAtMost(230)) shl 24)
+            canvas.drawCircle(vuk.x, vuk.y, vuk.radius + 7f + flash * 6f, fillPaint)
+
+            // Machined steel outer scoop housing
+            fillPaint.shader = LinearGradient(
+                vuk.x - vuk.radius, vuk.y - vuk.radius, vuk.x + vuk.radius, vuk.y + vuk.radius,
+                0xFFF1F5F9.toInt(), 0xFF334155.toInt(), Shader.TileMode.CLAMP
+            )
+            canvas.drawCircle(vuk.x, vuk.y, vuk.radius + 3f, fillPaint)
+            fillPaint.shader = null
+
+            // Recessed vertical kicker cup
+            fillPaint.shader = RadialGradient(
+                vuk.x + 2f, vuk.y + 2f, vuk.radius,
+                intArrayOf(if (flash > 0.3f) Color.WHITE else 0xFF060912.toInt(), 0xFF141E30.toInt(), vuk.color),
+                floatArrayOf(0f, 0.68f, 1f), Shader.TileMode.CLAMP
+            )
+            canvas.drawCircle(vuk.x, vuk.y, vuk.radius - 1f, fillPaint)
+            fillPaint.shader = null
+
+            strokePaint.color = if (flash > 0.2f) Color.YELLOW else Color.WHITE
+            strokePaint.strokeWidth = 2.4f
+            canvas.drawCircle(vuk.x, vuk.y, vuk.radius, strokePaint)
+
+            textPaint.textAlign = Paint.Align.CENTER
+            textPaint.textSize = 9.5f
+            textPaint.color = if (flash > 0.3f) Color.BLACK else Color.WHITE
+            canvas.drawText("VUK", vuk.x, vuk.y + 3.5f, textPaint)
+        }
+    }
+
+    private fun drawStandupTargets(canvas: Canvas) {
+        for (st in engine.table.standupTargets) {
+            val flash = engine.standupFlash[st.id] ?: 0f
+            // Shadow + metallic bracket
+            strokePaint.color = 0x88000000.toInt()
+            strokePaint.strokeWidth = 11f
+            canvas.drawLine(st.a.x + 2f, st.a.y + 3f, st.b.x + 2f, st.b.y + 3f, strokePaint)
+
+            strokePaint.color = if (flash > 0.15f) Color.WHITE else st.color
+            strokePaint.strokeWidth = 9f
+            canvas.drawLine(st.a.x, st.a.y, st.b.x, st.b.y, strokePaint)
+
+            strokePaint.color = Color.WHITE
+            strokePaint.strokeWidth = 2.4f
+            canvas.drawLine(st.a.x - 1f, st.a.y - 1f, st.b.x - 1f, st.b.y - 1f, strokePaint)
+        }
+    }
+
+    private fun drawCaptiveBalls(canvas: Canvas) {
+        for (cb in engine.captiveStates) {
+            val p0 = cb.def.restPos
+            val p1 = cb.def.targetPos
+            val nx = -cb.axis.y
+            val ny = cb.axis.x
+            val railOff = PinballEngine.BALL_RADIUS + 4.5f
+
+            // Recessed dark corridor floor
+            strokePaint.color = 0x8804070E.toInt()
+            strokePaint.strokeWidth = railOff * 2f
+            canvas.drawLine(p0.x, p0.y, p1.x, p1.y, strokePaint)
+
+            // Twin chrome side guide rails flanking the captive ball lane
+            strokePaint.color = 0xFFE2E8F0.toInt()
+            strokePaint.strokeWidth = 3.2f
+            canvas.drawLine(p0.x + nx * railOff, p0.y + ny * railOff, p1.x + nx * railOff, p1.y + ny * railOff, strokePaint)
+            canvas.drawLine(p0.x - nx * railOff, p0.y - ny * railOff, p1.x - nx * railOff, p1.y - ny * railOff, strokePaint)
+
+            // End standup target plate at targetPos (flashes bright on captive hit!)
+            val tx0 = p1.x + nx * (railOff + 1f)
+            val ty0 = p1.y + ny * (railOff + 1f)
+            val tx1 = p1.x - nx * (railOff + 1f)
+            val ty1 = p1.y - ny * (railOff + 1f)
+            strokePaint.color = if (cb.targetFlash > 0.15f) Color.WHITE else cb.def.color
+            strokePaint.strokeWidth = 8.5f
+            canvas.drawLine(tx0, ty0, tx1, ty1, strokePaint)
+            strokePaint.color = Color.WHITE
+            strokePaint.strokeWidth = 2f
+            canvas.drawLine(tx0, ty0, tx1, ty1, strokePaint)
+
+            // Small steel retaining pins at mouth
+            fillPaint.color = 0xFFCFD8DC.toInt()
+            canvas.drawCircle(p0.x + nx * railOff, p0.y + ny * railOff, 3.8f, fillPaint)
+            canvas.drawCircle(p0.x - nx * railOff, p0.y - ny * railOff, 3.8f, fillPaint)
+
+            // The physical rolling captive steel ball (warm brass/chrome sheen so players spot it instantly!)
+            val bx = cb.x
+            val by = cb.y
+            val r = PinballEngine.BALL_RADIUS
+            fillPaint.color = 0x77000000
+            canvas.drawCircle(bx + 3f, by + 4f, r, fillPaint)
+            fillPaint.shader = RadialGradient(
+                bx - 4f, by - 4f, r * 1.35f,
+                intArrayOf(Color.WHITE, lighten(cb.def.color), cb.def.color, darken(cb.def.color)),
+                floatArrayOf(0f, 0.35f, 0.72f, 1f), Shader.TileMode.CLAMP
+            )
+            canvas.drawCircle(bx, by, r, fillPaint)
+            fillPaint.shader = null
+        }
+    }
+
+    private fun drawPlayfieldIslands(canvas: Canvas) {
+        for (isl in engine.table.islands) {
+            if (isl.points.size < 3) continue
+            val path = Path().apply {
+                moveTo(isl.points[0].x, isl.points[0].y)
+                for (i in 1 until isl.points.size) lineTo(isl.points[i].x, isl.points[i].y)
+                close()
+            }
+            // 1. Cast playfield shadow
+            canvas.save()
+            canvas.translate(5f, 7f)
+            fillPaint.color = 0x88000000.toInt()
+            canvas.drawPath(path, fillPaint)
+            canvas.restore()
+
+            // 2. Extruded 3D side wall plinth (+2.5, +4)
+            canvas.save()
+            canvas.translate(2.5f, 4f)
+            fillPaint.color = darken(isl.strokeColor)
+            canvas.drawPath(path, fillPaint)
+            canvas.restore()
+
+            // 3. Glossy acrylic top plastic with directional bevel gradient
+            val minX = isl.points.minOf { it.x }
+            val minY = isl.points.minOf { it.y }
+            val maxX = isl.points.maxOf { it.x }
+            val maxY = isl.points.maxOf { it.y }
+            fillPaint.shader = LinearGradient(
+                minX, minY, maxX, maxY,
+                lighten(isl.fillColor), darken(isl.fillColor), Shader.TileMode.CLAMP
+            )
+            canvas.drawPath(path, fillPaint)
+            fillPaint.shader = null
+
+            // Specular diagonal glass streak clipped to island shape
+            canvas.save()
+            canvas.clipPath(path)
+            strokePaint.color = 0x36FFFFFF
+            strokePaint.strokeWidth = 9f
+            canvas.drawLine(minX - 6f, minY + (maxY - minY) * 0.4f, maxX + 6f, minY - 6f, strokePaint)
+            canvas.restore()
+
+            // 4. Crisp luminous edge border + chrome hex mounting posts with washers
+            strokePaint.color = isl.strokeColor
+            strokePaint.strokeWidth = 3.2f
+            canvas.drawPath(path, strokePaint)
+
+            for (pt in isl.points) {
+                fillPaint.color = 0xFF64748B.toInt()
+                canvas.drawCircle(pt.x, pt.y, 5.2f, fillPaint)
+                fillPaint.color = 0xFFE2E8F0.toInt()
+                canvas.drawCircle(pt.x - 0.8f, pt.y - 0.8f, 3.4f, fillPaint)
+                fillPaint.color = Color.WHITE
+                canvas.drawCircle(pt.x - 1.5f, pt.y - 1.5f, 1.3f, fillPaint)
+            }
+        }
+    }
+
+    private fun drawBashToy(canvas: Canvas) {
+        val bt = engine.table.bashToy ?: return
+        val flash = engine.bashToyFlash
+        val rect = RectF(bt.x - bt.width * 0.5f, bt.y - bt.height * 0.5f, bt.x + bt.width * 0.5f, bt.y + bt.height * 0.5f)
+        // 1. Cast shadow
+        fillPaint.color = 0x88000000.toInt()
+        canvas.drawRoundRect(RectF(rect.left + 6f, rect.top + 8f, rect.right + 6f, rect.bottom + 8f), 9f, 9f, fillPaint)
+
+        // 2. 3D Extruded pedestal base
+        fillPaint.color = darken(darken(bt.color))
+        canvas.drawRoundRect(RectF(rect.left + 2f, rect.top + 4f, rect.right + 2f, rect.bottom + 4f), 9f, 9f, fillPaint)
+
+        // 3. Sculpted top armored housing with metallic gradient
+        fillPaint.shader = LinearGradient(
+            rect.left, rect.top, rect.left, rect.bottom,
+            if (flash > 0.25f) Color.WHITE else lighten(bt.color),
+            if (flash > 0.25f) Color.YELLOW else darken(bt.color),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRoundRect(rect, 8f, 8f, fillPaint)
+        fillPaint.shader = null
+
+        // Top specular bevel edge
+        strokePaint.color = if (flash > 0.25f) Color.YELLOW else Color.WHITE
+        strokePaint.strokeWidth = 2.4f
+        canvas.drawRoundRect(rect, 8f, 8f, strokePaint)
+
+        // Inner recessed faceplate
+        val inner = RectF(rect.left + 4f, rect.top + 4f, rect.right - 4f, rect.bottom - 4f)
+        fillPaint.color = 0x880A0E18.toInt()
+        canvas.drawRoundRect(inner, 5f, 5f, fillPaint)
+
+        // Label
+        textPaint.textAlign = Paint.Align.CENTER
+        textPaint.textSize = 11f
+        textPaint.color = if (flash > 0.25f) Color.YELLOW else Color.WHITE
+        canvas.drawText(bt.label, bt.x, bt.y - 1f, textPaint)
+
+        // Hit progress LED pips with glow halo
+        val n = bt.hitsToDestroy.coerceAtLeast(1)
+        val spacing = 13f
+        val startX = bt.x - (n - 1) * spacing * 0.5f
+        for (i in 0 until n) {
+            val lit = i < engine.bashToyHits
+            val lx = startX + i * spacing
+            val ly = bt.y + 8.5f
+            if (lit) {
+                fillPaint.color = 0x66FFD600
+                canvas.drawCircle(lx, ly, 6.5f, fillPaint)
+            }
+            fillPaint.color = if (lit) 0xFFFFEA00.toInt() else 0xFF1E293B.toInt()
+            canvas.drawCircle(lx, ly, 3.6f, fillPaint)
+            strokePaint.color = Color.WHITE
+            strokePaint.strokeWidth = 1f
+            canvas.drawCircle(lx, ly, 3.6f, strokePaint)
         }
     }
 
@@ -751,38 +1333,142 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
         }
     }
 
+    /**
+     * Realistic top-down architectural projection of smooth Catmull-Rom elevated wireform ramps:
+     * - Sorted by peakElevation so high sky-bridges visibly cross OVER lower ramps
+     * - Height-dependent playfield drop shadow (offset grows smoothly with elevation!)
+     * - Chrome underside support posts anchored to the playfield
+     * - Translucent tinted acrylic trough + transverse steel cross-ties
+     * - Parallel stainless-steel left & right wireform guardrails with specular highlights
+     * - Metallic entry ramp flap & illuminated arch frame
+     */
     private fun drawWireformRamps(canvas: Canvas) {
-        for (ramp in engine.table.ramps) {
-            if (ramp.path.size < 2) continue
-            val p = Path()
-            p.moveTo(ramp.path[0].x, ramp.path[0].y)
-            for (i in 1 until ramp.path.size) {
-                p.lineTo(ramp.path[i].x, ramp.path[i].y)
+        val sortedRamps = engine.table.ramps.sortedBy { it.peakElevation }
+        val halfTrack = 12.5f
+        strokePaint.strokeCap = Paint.Cap.ROUND
+        strokePaint.strokeJoin = Paint.Join.ROUND
+
+        for (ramp in sortedRamps) {
+            val samples = RampSpline.sample(ramp)
+            if (samples.size < 2) continue
+
+            // 1. Height-projected drop shadow on the playfield surface below
+            val shadowPath = Path()
+            for (i in samples.indices) {
+                val s = samples[i]
+                val sx = s.x + 3f + s.elevation * 26f
+                val sy = s.y + 4f + s.elevation * 30f
+                if (i == 0) shadowPath.moveTo(sx, sy) else shadowPath.lineTo(sx, sy)
             }
-            // Translucent track shadow & glowing wireform rails
-            strokePaint.strokeCap = Paint.Cap.ROUND
-            strokePaint.strokeJoin = Paint.Join.ROUND
-            strokePaint.color = 0x33000000
-            strokePaint.strokeWidth = 22f
-            canvas.drawPath(p, strokePaint)
+            strokePaint.color = 0x48000000
+            strokePaint.strokeWidth = halfTrack * 2f + 4f
+            canvas.drawPath(shadowPath, strokePaint)
 
-            strokePaint.color = (ramp.color and 0x00FFFFFF) or 0x44000000
-            strokePaint.strokeWidth = 16f
-            canvas.drawPath(p, strokePaint)
+            // 2. Underside metallic support pillars where the ramp flies above the board
+            for (i in 6 until samples.size - 5 step 8) {
+                val s = samples[i]
+                if (s.elevation < 0.14f) continue
+                val footX = s.x + s.elevation * 14f
+                val footY = s.y + s.elevation * 18f
+                fillPaint.color = 0x88334155.toInt()
+                canvas.drawCircle(footX, footY, 5.2f, fillPaint)
+                strokePaint.color = 0xBB94A3B8.toInt()
+                strokePaint.strokeWidth = 3.5f
+                canvas.drawLine(footX, footY, s.x, s.y, strokePaint)
+                fillPaint.color = 0xFFE2E8F0.toInt()
+                canvas.drawCircle(footX - 1f, footY - 1f, 2.2f, fillPaint)
+            }
 
-            strokePaint.color = (ramp.color and 0x00FFFFFF) or 0xCC000000.toInt()
-            strokePaint.strokeWidth = 3f
-            canvas.drawPath(p, strokePaint)
+            // 3. Build continuous smooth left-rail, right-rail, and center trough paths
+            val centerPath = Path()
+            val leftRail = Path()
+            val rightRail = Path()
+            for (i in samples.indices) {
+                val s = samples[i]
+                // Slight elevation perspective lift (shifts slightly up-left as height rises)
+                val liftX = s.x - s.elevation * 4f
+                val liftY = s.y - s.elevation * 6f
+                val nx = -s.ty
+                val ny = s.tx
+                val lx = liftX + nx * halfTrack
+                val ly = liftY + ny * halfTrack
+                val rx = liftX - nx * halfTrack
+                val ry = liftY - ny * halfTrack
+                if (i == 0) {
+                    centerPath.moveTo(liftX, liftY)
+                    leftRail.moveTo(lx, ly)
+                    rightRail.moveTo(rx, ry)
+                } else {
+                    centerPath.lineTo(liftX, liftY)
+                    leftRail.lineTo(lx, ly)
+                    rightRail.lineTo(rx, ry)
+                }
+            }
 
-            // Entry glowing gate ring
+            // Translucent tinted acrylic deck bed
+            strokePaint.color = (ramp.color and 0x00FFFFFF) or 0x42000000
+            strokePaint.strokeWidth = halfTrack * 2f
+            canvas.drawPath(centerPath, strokePaint)
+
+            // Inner glossy center reflection band
+            strokePaint.color = (lighten(ramp.color) and 0x00FFFFFF) or 0x30000000
+            strokePaint.strokeWidth = halfTrack * 0.72f
+            canvas.drawPath(centerPath, strokePaint)
+
+            // 4. Transverse steel wireform hoops / cross-ties every 5 samples
+            strokePaint.color = 0xBB94A3B8.toInt()
+            strokePaint.strokeWidth = 2.2f
+            for (i in 2 until samples.size - 2 step 5) {
+                val s = samples[i]
+                val liftX = s.x - s.elevation * 4f
+                val liftY = s.y - s.elevation * 6f
+                val nx = -s.ty
+                val ny = s.tx
+                canvas.drawLine(
+                    liftX + nx * halfTrack, liftY + ny * halfTrack,
+                    liftX - nx * halfTrack, liftY - ny * halfTrack,
+                    strokePaint
+                )
+            }
+
+            // 5. Parallel stainless-steel left & right wireform guide rails (3D metallic 3-pass)
+            strokePaint.color = 0xAA1E293B.toInt()
+            strokePaint.strokeWidth = 5.4f
+            canvas.drawPath(leftRail, strokePaint)
+            canvas.drawPath(rightRail, strokePaint)
+
+            strokePaint.color = (ramp.color and 0x00FFFFFF) or 0xDD000000.toInt()
+            strokePaint.strokeWidth = 3.4f
+            canvas.drawPath(leftRail, strokePaint)
+            canvas.drawPath(rightRail, strokePaint)
+
+            strokePaint.color = 0xEEFFFFFF.toInt()
+            strokePaint.strokeWidth = 1.4f
+            canvas.drawPath(leftRail, strokePaint)
+            canvas.drawPath(rightRail, strokePaint)
+
+            // 6. Machined metallic entrance ramp flap & glowing arch gate
+            val entryAngleDeg = (kotlin.math.atan2(ramp.entryDir.y, ramp.entryDir.x) * 180.0 / PI).toFloat()
+            canvas.save()
+            canvas.translate(ramp.entryPos.x, ramp.entryPos.y)
+            canvas.rotate(entryAngleDeg)
+            // Brushed steel ramp tongue flap
+            fillPaint.shader = LinearGradient(-8f, 0f, 12f, 0f, 0xFF94A3B8.toInt(), 0xFFE2E8F0.toInt(), Shader.TileMode.CLAMP)
+            canvas.drawRoundRect(RectF(-8f, -halfTrack - 2f, 10f, halfTrack + 2f), 3f, 3f, fillPaint)
+            fillPaint.shader = null
+            // Illuminated entrance arch bar + twin gate posts
             strokePaint.color = ramp.color
-            strokePaint.strokeWidth = 3f
-            canvas.drawCircle(ramp.entryPos.x, ramp.entryPos.y, ramp.entryRadius * 0.72f, strokePaint)
+            strokePaint.strokeWidth = 3.5f
+            canvas.drawLine(6f, -halfTrack - 3f, 6f, halfTrack + 3f, strokePaint)
+            fillPaint.color = Color.WHITE
+            canvas.drawCircle(6f, -halfTrack - 3f, 4f, fillPaint)
+            canvas.drawCircle(6f, halfTrack + 3f, 4f, fillPaint)
+            canvas.restore()
         }
     }
 
     private fun drawTaperedFlipper(canvas: Canvas, pivotX: Float, pivotY: Float, len: Float, angle: Float, pressed: Boolean, t: TableTheme) {
-        val rBase = 11.5f
+        val rBase = 9.5f
         val rTip = 6.5f
 
         canvas.save()
@@ -1041,8 +1727,13 @@ override fun onTouchEvent(event: MotionEvent): Boolean {
             syncControls()
         }
     }
-    return false
+    return true
 }
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
+    }
     private fun isInLeftFlipperArea(x: Float, y: Float): Boolean {
         if (leftFlipperZone.contains(x, y)) return true
         // Ergonomic lower-left half below 62% of the board (excluding center launch button when active)
