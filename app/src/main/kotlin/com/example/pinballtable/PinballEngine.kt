@@ -149,6 +149,9 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
     var bashToyFlash: Float = 0f
         private set
 
+    /** User-customizable Plumb-Bob Tilt physics settings. */
+    var tiltConfig: TiltConfig = TiltConfig()
+
     /** Mechanical Plumb-Bob Tilt pendulum state (normalized inside contact ring radius = 1.0). */
     var tiltBobX: Float = 0f
         private set
@@ -361,30 +364,34 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
      * excessive or rapid nudges cause the plumb bob to strike the conductive tilt ring (warnings -> TILT).
      */
     fun nudge(dirX: Float, dirY: Float = 0f, strength: Float = 1f) {
-        if (phase != Phase.PLAYING) return
+        if (!tiltConfig.enabled || phase != Phase.PLAYING) return
+        if (!dirX.isFinite() || !dirY.isFinite() || !strength.isFinite()) return
         val activeInPlay = balls.any { !it.inPlungerLane }
         if (!activeInPlay) return
 
         val clampedStrength = strength.coerceIn(0.15f, 1.8f)
         val rawLen = sqrt(dirX * dirX + dirY * dirY)
-        if (rawLen < 1e-4f) return
+        if (!rawLen.isFinite() || !(rawLen >= 1e-4f)) return
         val nx = (dirX / rawLen) * clampedStrength
         val ny = (dirY / rawLen) * clampedStrength
+        if (!nx.isFinite() || !ny.isFinite()) return
 
         // Brief visual cabinet jolt
         nudgeShakeX = (nudgeShakeX + nx * 9f).coerceIn(-16f, 16f)
         nudgeShakeY = (nudgeShakeY + ny * 7f).coerceIn(-12f, 12f)
 
         // Inertial swing impulse on the hanging plumb-bob pendulum (lags opposite to cabinet shove)
-        tiltBobVx -= nx * TILT_BOB_KICK_GAIN
-        tiltBobVy -= ny * TILT_BOB_KICK_GAIN
+        val bobGain = tiltConfig.effectiveBobKickGain()
+        tiltBobVx -= nx * bobGain
+        tiltBobVy -= ny * bobGain
 
         // Physical impulse to free-rolling balls in play (while not locked inside ramps/holes/tilted)
         if (!tilted) {
+            val ballImpulse = tiltConfig.effectiveBallImpulse()
             for (ball in balls) {
                 if (ball.inPlungerLane || ball.isOnRamp || ball.isInSinkhole || ball.isInVuk || ball.saucerHoldTimer > 0f) continue
-                ball.vx += nx * NUDGE_BALL_IMPULSE
-                ball.vy += ny * NUDGE_BALL_IMPULSE * 0.72f
+                ball.vx += nx * ballImpulse
+                ball.vy += ny * ballImpulse * 0.72f
             }
         }
         pendingEvents.add(GameEvent.TableNudge(nx, ny))
@@ -523,13 +530,16 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
             tiltContactCooldown = (tiltContactCooldown - dt).coerceAtLeast(0f)
         }
         val shakeDecay = exp(-14f * dt)
-        nudgeShakeX *= shakeDecay
-        nudgeShakeY *= shakeDecay
+        nudgeShakeX = if (nudgeShakeX.isFinite()) nudgeShakeX * shakeDecay else 0f
+        nudgeShakeY = if (nudgeShakeY.isFinite()) nudgeShakeY * shakeDecay else 0f
         if (abs(nudgeShakeX) < 0.08f) nudgeShakeX = 0f
         if (abs(nudgeShakeY) < 0.08f) nudgeShakeY = 0f
     }
 
     private fun updatePlumbBobSubstep(dt: Float) {
+        if (!tiltBobX.isFinite() || !tiltBobY.isFinite() || !tiltBobVx.isFinite() || !tiltBobVy.isFinite()) {
+            tiltBobX = 0f; tiltBobY = 0f; tiltBobVx = 0f; tiltBobVy = 0f
+        }
         val ax = -TILT_SPRING_K * tiltBobX - TILT_DAMPING * tiltBobVx
         val ay = -TILT_SPRING_K * tiltBobY - TILT_DAMPING * tiltBobVy
         tiltBobVx += ax * dt
@@ -538,6 +548,10 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
         tiltBobY += tiltBobVy * dt
 
         val dist = sqrt(tiltBobX * tiltBobX + tiltBobY * tiltBobY)
+        if (!dist.isFinite()) {
+            tiltBobX = 0f; tiltBobY = 0f; tiltBobVx = 0f; tiltBobVy = 0f
+            return
+        }
         if (dist >= TILT_RING_RADIUS && dist > 1e-5f) {
             val nx = tiltBobX / dist
             val ny = tiltBobY / dist
@@ -552,14 +566,15 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
                 tiltContactCooldown = TILT_CONTACT_COOLDOWN
                 tiltContactFlash = 1f
                 tiltWarnings++
-                if (tiltWarnings >= TILT_MAX_WARNINGS) {
+                val maxW = tiltConfig.effectiveMaxWarnings()
+                if (tiltWarnings >= maxW) {
                     tilted = true
                     showBanner("¡TILT! MESA BLOQUEADA")
                     bannerTimer = 3.2f
                     pendingEvents.add(GameEvent.TiltTriggered)
                 } else {
-                    showBanner("¡AVISO TILT $tiltWarnings/$TILT_MAX_WARNINGS!")
-                    pendingEvents.add(GameEvent.TiltWarning(tiltWarnings, TILT_MAX_WARNINGS))
+                    showBanner("¡AVISO TILT $tiltWarnings/$maxW!")
+                    pendingEvents.add(GameEvent.TiltWarning(tiltWarnings, maxW))
                 }
             }
         }
@@ -618,6 +633,7 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
         val count = balls.size
         for (idx in 0 until count) {
             val ball = balls[idx]
+            sanitizeBall(ball)
             if (ball.portalCooldown > 0f) ball.portalCooldown = (ball.portalCooldown - dt).coerceAtLeast(0f)
             if (ball.rampCooldown > 0f) ball.rampCooldown = (ball.rampCooldown - dt).coerceAtLeast(0f)
             if (ball.sinkholeCooldown > 0f) ball.sinkholeCooldown = (ball.sinkholeCooldown - dt).coerceAtLeast(0f)
@@ -902,7 +918,22 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
             } else {
                 ball.stuckTimer = 0f
             }
+            sanitizeBall(ball)
         }
+    }
+
+    private fun sanitizeBall(ball: Ball) {
+        if (!ball.x.isFinite() || !ball.y.isFinite() || !ball.vx.isFinite() || !ball.vy.isFinite()) {
+            ball.x = TableCatalog.PLAY_CENTER_X
+            ball.y = 240f
+            ball.vx = 0f
+            ball.vy = 140f
+            ball.inPlungerLane = false
+            ball.activeRampId = null
+            ball.elevation = 0f
+            ball.trail.clear()
+        }
+        if (!ball.elevation.isFinite()) ball.elevation = 0f
     }
 
     private fun effectiveRestitution(baseRestitution: Float, impactSpeed: Float): Float {
@@ -925,7 +956,7 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
         val dx = ball.x - closest.x
         val dy = ball.y - closest.y
         val distSq = dx * dx + dy * dy
-        if (distSq >= BALL_RADIUS * BALL_RADIUS || distSq < 1e-8f) return
+        if (!(distSq < BALL_RADIUS * BALL_RADIUS && distSq > 1e-8f)) return
 
         val dist = sqrt(distSq)
         val nx = dx / dist
@@ -962,7 +993,7 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
         val dx = ball.x - cx
         val dy = ball.y - cy
         val distSq = dx * dx + dy * dy
-        if (distSq >= BALL_RADIUS * BALL_RADIUS || distSq < 1e-8f) return
+        if (!(distSq < BALL_RADIUS * BALL_RADIUS && distSq > 1e-8f)) return
 
         val dist = sqrt(distSq)
         val nx = dx / dist
@@ -1056,7 +1087,7 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
         val dx = ball.x - cx
         val dy = ball.y - cy
         val distSq = dx * dx + dy * dy
-        if (distSq >= BALL_RADIUS * BALL_RADIUS || distSq < 1e-8f) return
+        if (!(distSq < BALL_RADIUS * BALL_RADIUS && distSq > 1e-8f)) return
 
         val dist = sqrt(distSq)
         val nx = dx / dist
@@ -1120,7 +1151,7 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
         val dy = ball.y - closest.y
         val minDist = BALL_RADIUS + FLIPPER_RADIUS
         val distSq = dx * dx + dy * dy
-        if (distSq >= minDist * minDist || distSq < 1e-8f) return
+        if (!(distSq < minDist * minDist && distSq > 1e-8f)) return
 
         val dist = sqrt(distSq)
         val nx = dx / dist
@@ -1170,7 +1201,7 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
         val dy = ball.y - bumper.y
         val minDist = BALL_RADIUS + bumper.radius
         val distSq = dx * dx + dy * dy
-        if (distSq >= minDist * minDist || distSq < 1e-8f) return
+        if (!(distSq < minDist * minDist && distSq > 1e-8f)) return
 
         val dist = sqrt(distSq)
         val nx = dx / dist
@@ -1232,7 +1263,7 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
         val dx = ball.x - closest.x
         val dy = ball.y - closest.y
         val distSq = dx * dx + dy * dy
-        if (distSq >= BALL_RADIUS * BALL_RADIUS || distSq < 1e-8f) return false
+        if (!(distSq < BALL_RADIUS * BALL_RADIUS && distSq > 1e-8f)) return false
 
         val dist = sqrt(distSq)
         val nx = dx / dist
@@ -1267,10 +1298,10 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
         if (ball.rampCooldown > 0f || ball.inPlungerLane) return false
         val dx = ball.x - ramp.entryPos.x
         val dy = ball.y - ramp.entryPos.y
-        if (dx * dx + dy * dy > ramp.entryRadius * ramp.entryRadius) return false
+        if (!(dx * dx + dy * dy <= ramp.entryRadius * ramp.entryRadius)) return false
 
         val speed = sqrt(ball.vx * ball.vx + ball.vy * ball.vy)
-        if (speed < ramp.minSpeed) return false
+        if (!(speed >= ramp.minSpeed)) return false
         val dir = ramp.entryDir.normalized()
         val align = (ball.vx * dir.x + ball.vy * dir.y) / speed
         if (align < 0.45f) return false
@@ -1327,6 +1358,9 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
     }
 
     private fun collideBallWithDropTarget(ball: Ball, target: DropTargetDef) {
+        if (!ball.x.isFinite() || !ball.y.isFinite()) return
+        val cdKey = "dt_${target.id}"
+        if ((solenoidCooldowns[cdKey] ?: 0f) > 0f) return
         val ab = target.b - target.a
         val abLenSq = ab.lenSq()
         if (abLenSq < 1e-6f) return
@@ -1337,7 +1371,7 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
         val dy = ball.y - closest.y
         val minDist = BALL_RADIUS + 5f
         val distSq = dx * dx + dy * dy
-        if (distSq >= minDist * minDist || distSq < 1e-8f) return
+        if (!(distSq < minDist * minDist && distSq > 1e-8f)) return
 
         val dist = sqrt(distSq)
         val nx = dx / dist
@@ -1353,6 +1387,7 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
             ball.vy += ny * impulse
         }
 
+        solenoidCooldowns[cdKey] = 0.14f
         targetDropped[target.id] = true
         val midX = (target.a.x + target.b.x) / 2f
         val midY = (target.a.y + target.b.y) / 2f
@@ -1361,7 +1396,10 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
 
         val bankTargets = table.dropTargets.filter { it.bankId == target.bankId }
         if (bankTargets.all { targetDropped[it.id] == true }) {
-            bankTargets.forEach { targetDropped[it.id] = false }
+            bankTargets.forEach {
+                targetDropped[it.id] = false
+                solenoidCooldowns["dt_${it.id}"] = 0.25f
+            }
             multiplier = (multiplier + 1).coerceAtMost(MAX_MULTIPLIER)
             if (table.kickback != null) kickbackArmed = true
             val bonus = addScore(1500)

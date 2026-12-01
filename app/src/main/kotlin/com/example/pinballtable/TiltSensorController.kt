@@ -6,24 +6,27 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import kotlin.math.abs
-import kotlin.math.hypot
+import kotlin.math.sqrt
 
 /**
  * Hardware motion-sensor driver for the Plumb-Bob Tilt mechanism.
- * Listens to linear acceleration (or high-pass filtered accelerometer fallback) plus gyroscope
- * to detect deliberate lateral & forward cabinet nudges on a portrait Android phone while
- * filtering out normal flipper taps and resting hand tilt.
+ * Supports user-customizable [TiltConfig] toggles for:
+ *  - Lateral cabinet bump (linear accel X)
+ *  - Forward/up-table bump (linear accel Y)
+ *  - Perpendicular screen-surface tap/lift (linear accel Z)
+ *  - Rotation around the screen's vertical axis (gyroscope Y)
+ *  - In-plane twist around the screen normal axis (gyroscope Z)
+ *
+ * Strictly guards all sensor readings with isFinite() so hardware NaN/Infinity glitches
+ * can NEVER poison the physics engine or 3D camera.
  */
 class TiltSensorController(
     context: Context,
+    @Volatile var config: TiltConfig = TiltConfig(),
     private val onNudge: (dirX: Float, dirY: Float, strength: Float) -> Unit
 ) : SensorEventListener {
 
     companion object {
-        /** Minimum linear acceleration spike (m/s^2) to register a table nudge (~0.43g). */
-        private const val ACCEL_THRESHOLD = 4.2f
-        /** Minimum angular velocity spike (rad/s) for a sharp lateral wrist flick via gyroscope. */
-        private const val GYRO_THRESHOLD = 3.2f
         /** Minimum interval (ms) between distinct nudge impulses so physical rebound isn't double-counted. */
         private const val COOLDOWN_MS = 230L
         /** High-pass gravity filter constant used when falling back to raw TYPE_ACCELEROMETER. */
@@ -76,55 +79,81 @@ class TiltSensorController(
     }
 
     override fun onSensorChanged(event: SensorEvent) {
+        val cfg = config
+        if (!cfg.enabled) return
+        val values = event.values
+        if (values.size < 3) return
+        val v0 = values[0]
+        val v1 = values[1]
+        val v2 = values[2]
+        if (!v0.isFinite() || !v1.isFinite() || !v2.isFinite()) return
+
         val nowMs = System.currentTimeMillis()
         if (nowMs - lastNudgeMs < COOLDOWN_MS) return
 
         when (event.sensor.type) {
             Sensor.TYPE_LINEAR_ACCELERATION -> {
-                handleLinearAcceleration(event.values[0], event.values[1], nowMs)
+                handleLinearAcceleration(v0, v1, v2, cfg, nowMs)
             }
             Sensor.TYPE_ACCELEROMETER -> {
-                val ax = event.values[0]
-                val ay = event.values[1]
-                val az = event.values[2]
                 if (!gravityInitialized) {
-                    gravity[0] = ax
-                    gravity[1] = ay
-                    gravity[2] = az
+                    gravity[0] = v0
+                    gravity[1] = v1
+                    gravity[2] = v2
                     gravityInitialized = true
                     return
                 }
-                gravity[0] = GRAVITY_ALPHA * gravity[0] + (1f - GRAVITY_ALPHA) * ax
-                gravity[1] = GRAVITY_ALPHA * gravity[1] + (1f - GRAVITY_ALPHA) * ay
-                gravity[2] = GRAVITY_ALPHA * gravity[2] + (1f - GRAVITY_ALPHA) * az
-                handleLinearAcceleration(ax - gravity[0], ay - gravity[1], nowMs)
+                gravity[0] = GRAVITY_ALPHA * gravity[0] + (1f - GRAVITY_ALPHA) * v0
+                gravity[1] = GRAVITY_ALPHA * gravity[1] + (1f - GRAVITY_ALPHA) * v1
+                gravity[2] = GRAVITY_ALPHA * gravity[2] + (1f - GRAVITY_ALPHA) * v2
+                handleLinearAcceleration(v0 - gravity[0], v1 - gravity[1], v2 - gravity[2], cfg, nowMs)
             }
             Sensor.TYPE_GYROSCOPE -> {
-                // Sharp lateral wrist snap around Z (in-plane twist) or Y (roll flick)
-                val wz = event.values[2]
-                val wy = event.values[1]
-                val lateralRate = if (abs(wz) >= abs(wy)) -wz else wy
-                val rateMag = abs(lateralRate)
-                if (rateMag >= GYRO_THRESHOLD) {
-                    lastNudgeMs = nowMs
-                    val dirX = if (lateralRate >= 0f) 1f else -1f
-                    val strength = (((rateMag - GYRO_THRESHOLD) / 4.8f) + 0.58f).coerceIn(0.55f, 1.55f)
-                    onNudge(dirX, -0.15f, strength)
-                }
+                handleGyroscope(v1, v2, cfg, nowMs)
             }
         }
     }
 
-    private fun handleLinearAcceleration(lx: Float, ly: Float, nowMs: Long) {
-        // In Android portrait coordinates: +X is right, +Y is up the screen (world -Y is up-table).
-        val mag = hypot(lx.toDouble(), ly.toDouble()).toFloat()
-        if (mag < ACCEL_THRESHOLD) return
+    private fun handleLinearAcceleration(rawX: Float, rawY: Float, rawZ: Float, cfg: TiltConfig, nowMs: Long) {
+        val lx = if (cfg.lateralEnabled) rawX else 0f
+        val ly = if (cfg.forwardEnabled) rawY else 0f
+        val lz = if (cfg.zAxisEnabled) rawZ else 0f
+        val mag = sqrt(lx * lx + ly * ly + lz * lz)
+        val threshold = cfg.effectiveAccelThreshold()
+        if (!mag.isFinite() || !(mag >= threshold)) return
 
         lastNudgeMs = nowMs
-        // Emphasize lateral nudges while allowing slight forward/up-table bumps
-        val dirX = (lx / mag).coerceIn(-1f, 1f)
-        val dirY = (-ly / mag * 0.65f).coerceIn(-0.85f, 0.55f)
-        val strength = (((mag - ACCEL_THRESHOLD) / 6.5f) + 0.58f).coerceIn(0.55f, 1.65f)
-        onNudge(dirX, dirY, strength)
+        // Map portrait device axes to playfield nudge direction:
+        // +X = lateral right, +Y = forward/up-table (world -Y), |Z| = upward-table jolt from tapping back/lifting
+        var dx = lx
+        var dy = -ly * 0.72f
+        if (cfg.zAxisEnabled && abs(lz) >= threshold * 0.85f && abs(lz) > abs(lx) && abs(lz) > abs(ly)) {
+            dy -= abs(lz) * 0.90f
+            if (abs(dx) < 0.25f) dx += if (lz >= 0f) 0.30f else -0.30f
+        }
+        val dLen = sqrt(dx * dx + dy * dy)
+        if (!dLen.isFinite() || !(dLen >= 1e-4f)) return
+        val dirX = (dx / dLen).coerceIn(-1f, 1f)
+        val dirY = (dy / dLen).coerceIn(-1f, 0.65f)
+        val strength = (((mag - threshold) / 6.5f) + 0.58f).coerceIn(0.45f, 1.65f)
+        if (dirX.isFinite() && dirY.isFinite() && strength.isFinite()) {
+            onNudge(dirX, dirY, strength)
+        }
+    }
+
+    private fun handleGyroscope(wy: Float, wz: Float, cfg: TiltConfig, nowMs: Long) {
+        val rateY = if (cfg.gyroVerticalAxisEnabled) abs(wy) else 0f
+        val rateZ = if (cfg.gyroScreenNormalEnabled) abs(wz) else 0f
+        val rateMag = if (rateZ >= rateY) rateZ else rateY
+        val threshold = cfg.effectiveGyroThreshold()
+        if (!rateMag.isFinite() || !(rateMag >= threshold)) return
+
+        lastNudgeMs = nowMs
+        val signedRate = if (rateZ >= rateY) -wz else wy
+        val dirX = if (signedRate >= 0f) 1f else -1f
+        val strength = (((rateMag - threshold) / 4.8f) + 0.58f).coerceIn(0.45f, 1.55f)
+        if (strength.isFinite()) {
+            onNudge(dirX, -0.15f, strength)
+        }
     }
 }

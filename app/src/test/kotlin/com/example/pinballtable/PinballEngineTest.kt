@@ -597,4 +597,38 @@ class PinballEngineTest {
             )
         }
     }
+
+    @Test
+    fun nanSensorNudgeAndCustomTiltConfigAreSafelyHandledOnZacRobot() {
+        val table = TableCatalog.getById("zac_robot")
+        val engine = PinballEngine(table)
+        engine.releasePlunger()
+        engine.balls.clear()
+        engine.balls.add(PinballEngine.Ball(x = 252f, y = 400f, vx = 0f, vy = 0f, inPlungerLane = false))
+
+        // Inject NaN / Infinity sensor glitches (the exact root cause of black 3D screen + 40M score)
+        engine.nudge(Float.NaN, Float.NaN, Float.NaN)
+        engine.nudge(Float.POSITIVE_INFINITY, 0f, 1f)
+        repeat(30) { engine.step(1f / 60f) }
+
+        val b = engine.balls.first()
+        assertTrue("Ball X must stay finite after NaN nudge", b.x.isFinite())
+        assertTrue("Ball Y must stay finite after NaN nudge", b.y.isFinite())
+        assertTrue("tiltBobX must stay finite after NaN nudge", engine.tiltBobX.isFinite())
+        assertTrue("tiltBobY must stay finite after NaN nudge", engine.tiltBobY.isFinite())
+        assertTrue("nudgeShakeX must stay finite after NaN nudge", engine.nudgeShakeX.isFinite())
+        assertTrue("Score must not explode from phantom NaN target hits", engine.score < 50_000)
+
+        // Custom TiltConfig: enabled = false ignores nudges completely
+        engine.tiltConfig = TiltConfig(enabled = false)
+        val vxBefore = b.vx
+        engine.nudge(1f, 0f, 1.5f)
+        assertEquals("Disabled tilt must ignore nudges", vxBefore, b.vx, 0.001f)
+
+        // Custom TiltConfig: tournament mode (maxWarnings = 1, high strictness) tilts on 1st ring strike
+        engine.tiltConfig = TiltConfig(enabled = true, pendulumStrictness = 1.0f, maxWarnings = 1)
+        engine.nudge(1f, 0f, 1.6f)
+        repeat(30) { engine.step(1f / 60f) }
+        assertTrue("Tournament strictness with maxWarnings=1 must trigger TILT on 1st contact", engine.tilted)
+    }
 }

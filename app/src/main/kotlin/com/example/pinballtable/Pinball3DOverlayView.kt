@@ -32,6 +32,7 @@ class Pinball3DOverlayView(context: Context, attrs: AttributeSet? = null) : View
         fun onCycleCamera()
         fun onBackTo2D()
         fun onRestartGame()
+        fun onOpenTiltSettings()
     }
 
     var callbacks: Callbacks? = null
@@ -54,6 +55,7 @@ class Pinball3DOverlayView(context: Context, attrs: AttributeSet? = null) : View
     private var btnPauseRect = RectF()
     private var btnCamRect = RectF()
     private var btn2DRect = RectF()
+    private var btnTiltGaugeRect = RectF()
 
     private var leftFlipperZone = RectF()
     private var launchZone = RectF()
@@ -62,6 +64,7 @@ class Pinball3DOverlayView(context: Context, attrs: AttributeSet? = null) : View
     private var overlayPrimaryBtn = RectF()
     private var overlaySecondaryBtn = RectF()
     private var overlayTertiaryBtn = RectF()
+    private var overlayQuaternaryBtn = RectF()
 
     private val activeLeftPointers = mutableSetOf<Int>()
     private val activeRightPointers = mutableSetOf<Int>()
@@ -168,13 +171,25 @@ class Pinball3DOverlayView(context: Context, attrs: AttributeSet? = null) : View
         leftFlipperZone = RectF(pad, zoneTop, launchZone.left - pad, zoneBot)
         rightFlipperZone = RectF(launchZone.right + pad, zoneTop, fw - pad, zoneBot)
 
+        // Plumb-Bob Tilt gauge hitbox directly below top-left HUD bar
+        val gaugeR = 17f * dp
+        val gaugeCx = gaugeR + 10f * dp
+        val gaugeCy = hudRect.bottom + gaugeR + 10f * dp
+        btnTiltGaugeRect = RectF(
+            gaugeCx - gaugeR - 6f * dp,
+            gaugeCy - gaugeR - 6f * dp,
+            gaugeCx + gaugeR + 6f * dp,
+            gaugeCy + gaugeR + 12f * dp
+        )
+
         // Modal overlay buttons (Pause / Game Over)
         val modalW = fw * 0.68f
-        val modalBtnH = (46f * dp).coerceIn(fh * 0.055f, fh * 0.08f)
-        val cy = fh * 0.48f
+        val modalBtnH = (44f * dp).coerceIn(fh * 0.052f, fh * 0.075f)
+        val cy = fh * 0.45f
         overlayPrimaryBtn = RectF(cx - modalW * 0.5f, cy, cx + modalW * 0.5f, cy + modalBtnH)
-        overlaySecondaryBtn = RectF(cx - modalW * 0.5f, cy + modalBtnH + 12f * dp, cx + modalW * 0.5f, cy + modalBtnH * 2f + 12f * dp)
-        overlayTertiaryBtn = RectF(cx - modalW * 0.5f, cy + modalBtnH * 2f + 24f * dp, cx + modalW * 0.5f, cy + modalBtnH * 3f + 24f * dp)
+        overlaySecondaryBtn = RectF(cx - modalW * 0.5f, cy + modalBtnH + 10f * dp, cx + modalW * 0.5f, cy + modalBtnH * 2f + 10f * dp)
+        overlayTertiaryBtn = RectF(cx - modalW * 0.5f, cy + modalBtnH * 2f + 20f * dp, cx + modalW * 0.5f, cy + modalBtnH * 3f + 20f * dp)
+        overlayQuaternaryBtn = RectF(cx - modalW * 0.5f, cy + modalBtnH * 3f + 30f * dp, cx + modalW * 0.5f, cy + modalBtnH * 4f + 30f * dp)
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -322,6 +337,7 @@ class Pinball3DOverlayView(context: Context, attrs: AttributeSet? = null) : View
             drawHudButton(canvas, overlayPrimaryBtn, primaryText, snap.accentPrimary, Color.BLACK)
             drawHudButton(canvas, overlaySecondaryBtn, "CAMBIAR MESA", 0xFF1E293B.toInt(), Color.WHITE)
             drawHudButton(canvas, overlayTertiaryBtn, "VOLVER A MODO 2D", 0xFF1E293B.toInt(), 0xFF80D8FF.toInt())
+            drawHudButton(canvas, overlayQuaternaryBtn, "⚙ AJUSTES PÉNDULO TILT", 0xFF1E293B.toInt(), 0xFFFFD54F.toInt())
         }
     }
 
@@ -329,25 +345,39 @@ class Pinball3DOverlayView(context: Context, attrs: AttributeSet? = null) : View
         val r = 17f * dp
         val cx = r + 10f * dp
         val cy = hudRect.bottom + r + 10f * dp
+        val enabled = snap.tiltEnabled
         val flash = snap.tiltContactFlash
         val tilted = snap.tilted
         val warnings = snap.tiltWarnings
+        val maxW = snap.tiltMaxWarnings.coerceIn(1, 5)
 
         fillPaint.color = 0xAA0A101E.toInt()
         canvas.drawCircle(cx, cy, r + 3f * dp, fillPaint)
 
         strokePaint.color = when {
+            !enabled -> 0xFF475569.toInt()
             tilted -> 0xFFFF1744.toInt()
             flash > 0.15f -> Color.WHITE
-            warnings >= 2 -> 0xFFFF5252.toInt()
-            warnings == 1 -> 0xFFFFB300.toInt()
+            warnings >= maxW - 1 && warnings > 0 -> 0xFFFF5252.toInt()
+            warnings > 0 -> 0xFFFFB300.toInt()
             else -> 0xFF94A3B8.toInt()
         }
         strokePaint.strokeWidth = (2.2f + flash * 1.5f) * dp
         canvas.drawCircle(cx, cy, r, strokePaint)
 
-        val bx = cx + snap.tiltBobX.coerceIn(-1f, 1f) * (r - 4.5f * dp)
-        val by = cy + snap.tiltBobY.coerceIn(-1f, 1f) * (r - 4.5f * dp)
+        if (!enabled) {
+            textPaint.textAlign = Paint.Align.CENTER
+            textPaint.textSize = 8.5f * dp
+            textPaint.color = 0xFF94A3B8.toInt()
+            val yOff = (textPaint.descent() + textPaint.ascent()) * 0.5f
+            canvas.drawText("OFF", cx, cy - yOff, textPaint)
+            return
+        }
+
+        val safeBobX = if (snap.tiltBobX.isFinite()) snap.tiltBobX.coerceIn(-1f, 1f) else 0f
+        val safeBobY = if (snap.tiltBobY.isFinite()) snap.tiltBobY.coerceIn(-1f, 1f) else 0f
+        val bx = cx + safeBobX * (r - 4.5f * dp)
+        val by = cy + safeBobY * (r - 4.5f * dp)
         strokePaint.color = 0x99CBD5E1.toInt()
         strokePaint.strokeWidth = 1.4f * dp
         canvas.drawLine(cx, cy, bx, by, strokePaint)
@@ -358,16 +388,18 @@ class Pinball3DOverlayView(context: Context, attrs: AttributeSet? = null) : View
         canvas.drawCircle(bx, by, 4.2f * dp, strokePaint)
 
         val pipY = cy + r + 6.5f * dp
-        for (i in 0 until PinballEngine.TILT_MAX_WARNINGS) {
-            val px = cx + (i - 1) * 7f * dp
+        val pipStep = (6.5f * dp).coerceAtMost((r * 2f) / maxW.coerceAtLeast(1))
+        val startPipX = cx - (maxW - 1) * pipStep * 0.5f
+        for (i in 0 until maxW) {
+            val px = startPipX + i * pipStep
             val lit = i < warnings || tilted
             fillPaint.color = when {
                 tilted -> 0xFFFF1744.toInt()
-                lit && warnings >= 2 -> 0xFFFF5252.toInt()
+                lit && warnings >= maxW - 1 -> 0xFFFF5252.toInt()
                 lit -> 0xFFFFB300.toInt()
                 else -> 0x55475569
             }
-            canvas.drawCircle(px, pipY, 2.4f * dp, fillPaint)
+            canvas.drawCircle(px, pipY, 2.2f * dp, fillPaint)
         }
     }
 
@@ -408,50 +440,69 @@ class Pinball3DOverlayView(context: Context, attrs: AttributeSet? = null) : View
         canvas.drawText(label, rect.centerX(), rect.centerY() - yOff, textPaint)
     }
 
+    private fun hitRect(rect: RectF, x: Float, y: Float, slopPx: Float): Boolean =
+        x >= rect.left - slopPx && x <= rect.right + slopPx && y >= rect.top - slopPx && y <= rect.bottom + slopPx
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val snap = snapshot
         val actionMasked = event.actionMasked
         val actionIndex = event.actionIndex
         val pointerId = event.getPointerId(actionIndex)
+        val isTapDown = actionMasked == MotionEvent.ACTION_DOWN || actionMasked == MotionEvent.ACTION_POINTER_DOWN
+        val tapX = event.getX(actionIndex)
+        val tapY = event.getY(actionIndex)
+        val slop = 4f * resources.displayMetrics.density
 
         if (snap != null && (snap.phase == PinballEngine.Phase.PAUSED || snap.phase == PinballEngine.Phase.GAMEOVER)) {
-            if (actionMasked == MotionEvent.ACTION_DOWN) {
-                val x = event.x
-                val y = event.y
+            if (isTapDown) {
                 when {
-                    overlayPrimaryBtn.contains(x, y) -> {
+                    overlayPrimaryBtn.contains(tapX, tapY) -> {
                         if (snap.phase == PinballEngine.Phase.GAMEOVER) callbacks?.onRestartGame()
                         else callbacks?.onTogglePause()
                     }
-                    overlaySecondaryBtn.contains(x, y) || btnTablesRect.contains(x, y) -> callbacks?.onOpenTablePicker()
-                    overlayTertiaryBtn.contains(x, y) || btn2DRect.contains(x, y) -> callbacks?.onBackTo2D()
-                    btnPauseRect.contains(x, y) && snap.phase == PinballEngine.Phase.PAUSED -> callbacks?.onTogglePause()
+                    overlaySecondaryBtn.contains(tapX, tapY) || hitRect(btnTablesRect, tapX, tapY, slop) -> {
+                        clearTouchState()
+                        callbacks?.onOpenTablePicker()
+                    }
+                    overlayTertiaryBtn.contains(tapX, tapY) || hitRect(btn2DRect, tapX, tapY, slop) -> {
+                        clearTouchState()
+                        callbacks?.onBackTo2D()
+                    }
+                    overlayQuaternaryBtn.contains(tapX, tapY) || hitRect(btnTiltGaugeRect, tapX, tapY, slop) -> {
+                        clearTouchState()
+                        callbacks?.onOpenTiltSettings()
+                    }
+                    hitRect(btnSoundRect, tapX, tapY, slop) -> {
+                        soundEnabled = callbacks?.onToggleSound() ?: soundEnabled
+                        invalidate()
+                    }
+                    hitRect(btnPauseRect, tapX, tapY, slop) && snap.phase == PinballEngine.Phase.PAUSED -> {
+                        callbacks?.onTogglePause()
+                    }
                 }
             }
             return true
         }
 
-        if (actionMasked == MotionEvent.ACTION_DOWN) {
-            val x = event.x
-            val y = event.y
+        // Top HUD & Plumb-Bob Tilt gauge respond cleanly on BOTH single-touch AND multitouch (even while holding a flipper!)
+        if (isTapDown) {
             when {
-                btnTablesRect.contains(x, y) -> { callbacks?.onOpenTablePicker(); return true }
-                btnSoundRect.contains(x, y) -> {
+                hitRect(btnTablesRect, tapX, tapY, slop) -> { clearTouchState(); callbacks?.onOpenTablePicker(); return true }
+                hitRect(btnSoundRect, tapX, tapY, slop) -> {
                     soundEnabled = callbacks?.onToggleSound() ?: soundEnabled
                     invalidate()
                     return true
                 }
-                btnPauseRect.contains(x, y) -> { callbacks?.onTogglePause(); return true }
-                btnCamRect.contains(x, y) -> { callbacks?.onCycleCamera(); return true }
-                btn2DRect.contains(x, y) -> { callbacks?.onBackTo2D(); return true }
+                hitRect(btnPauseRect, tapX, tapY, slop) -> { clearTouchState(); callbacks?.onTogglePause(); return true }
+                hitRect(btnCamRect, tapX, tapY, slop) -> { callbacks?.onCycleCamera(); return true }
+                hitRect(btn2DRect, tapX, tapY, slop) -> { clearTouchState(); callbacks?.onBackTo2D(); return true }
+                hitRect(btnTiltGaugeRect, tapX, tapY, slop) -> { clearTouchState(); callbacks?.onOpenTiltSettings(); return true }
             }
         }
 
         when (actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
-                val x = event.getX(actionIndex)
-                val y = event.getY(actionIndex)
-                assignPointer(pointerId, x, y, snap?.launchAvailable == true)
+                assignPointer(pointerId, tapX, tapY, snap?.launchAvailable == true)
             }
             MotionEvent.ACTION_MOVE -> {
                 val launchAvail = snap?.launchAvailable == true

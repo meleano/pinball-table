@@ -60,6 +60,8 @@ class Pinball3DRenderer(
         val tiltBobX: Float = 0f,
         val tiltBobY: Float = 0f,
         val tiltWarnings: Int = 0,
+        val tiltMaxWarnings: Int = PinballEngine.TILT_MAX_WARNINGS,
+        val tiltEnabled: Boolean = true,
         val tilted: Boolean = false,
         val tiltContactFlash: Float = 0f
     )
@@ -226,6 +228,11 @@ class Pinball3DRenderer(
         engine.nudge(dx, dy, strength)
     }
 
+    fun setTiltConfigOnGLThread(cfg: TiltConfig) {
+        engine.tiltConfig = cfg
+        publishSnapshot()
+    }
+
     fun cycleCamera(): CameraPreset {
         val all = CameraPreset.values()
         cameraPreset = all[(cameraPreset.ordinal + 1) % all.size]
@@ -302,17 +309,20 @@ class Pinball3DRenderer(
 
         // Distance from bottom edge needed so the 5.4-wide cabinet fits comfortably horizontally
         val requiredFrontDepth = 2.86f / (tanHalfX * 0.96f)
-        // Camera looks at center-lower playfield; gentle dynamic ball follow
-        val leadBall = engine.balls.firstOrNull { !it.inPlungerLane } ?: engine.balls.firstOrNull()
+        // Camera looks at center-lower playfield; gentle dynamic ball follow (strictly finite-guarded!)
+        val leadBall = engine.balls.firstOrNull { !it.inPlungerLane && it.x.isFinite() && it.y.isFinite() }
+            ?: engine.balls.firstOrNull { it.x.isFinite() && it.y.isFinite() }
         val desiredX = if (leadBall != null) wx(leadBall.x) * preset.followStrength * 0.45f else 0f
         val desiredZ = 0.35f + if (leadBall != null) (wz(leadBall.y) * preset.followStrength * 0.38f) else 0f
         val smooth = min(1f, dt * 6f)
+        if (!camTargetX.isFinite()) camTargetX = 0f
+        if (!camTargetZ.isFinite()) camTargetZ = 0.25f
         camTargetX += (desiredX - camTargetX) * smooth
         camTargetZ += (desiredZ - camTargetZ) * smooth
 
         val dist = max(requiredFrontDepth + 3.2f * cos(pitchRad), 11.2f)
-        val shakeX = engine.nudgeShakeX * S * 0.75f
-        val shakeZ = engine.nudgeShakeY * S * 0.65f
+        val shakeX = if (engine.nudgeShakeX.isFinite()) engine.nudgeShakeX * S * 0.75f else 0f
+        val shakeZ = if (engine.nudgeShakeY.isFinite()) engine.nudgeShakeY * S * 0.65f else 0f
         val eyeX = camTargetX * 0.65f + shakeX
         val eyeY = sin(pitchRad) * dist
         val eyeZ = camTargetZ + cos(pitchRad) * dist + shakeZ
@@ -400,9 +410,11 @@ class Pinball3DRenderer(
                 bannerText = engine.bannerText,
                 bannerTimer = engine.bannerTimer,
                 cameraLabel = cameraPreset.label,
-                tiltBobX = engine.tiltBobX,
-                tiltBobY = engine.tiltBobY,
+                tiltBobX = if (engine.tiltBobX.isFinite()) engine.tiltBobX else 0f,
+                tiltBobY = if (engine.tiltBobY.isFinite()) engine.tiltBobY else 0f,
                 tiltWarnings = engine.tiltWarnings,
+                tiltMaxWarnings = engine.tiltConfig.effectiveMaxWarnings(),
+                tiltEnabled = engine.tiltConfig.enabled,
                 tilted = engine.tilted,
                 tiltContactFlash = engine.tiltContactFlash
             )

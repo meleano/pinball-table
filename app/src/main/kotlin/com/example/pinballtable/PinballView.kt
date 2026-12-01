@@ -38,6 +38,7 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
         fun onScoreUpdated(tableId: String, score: Int)
         fun onSoundToggled(enabled: Boolean)
         fun onOpenGLDemo()
+        fun onOpenTiltSettings()
     }
 
     var callbacks: HostCallbacks? = null
@@ -58,8 +59,9 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
     private var btnSoundRect = RectF()
     private var btnPauseRect = RectF()
 
-    // 3D demo button hitbox (GLDemoActivity)
+    // 3D demo button hitbox (GLDemoActivity) & Plumb-Bob Tilt gauge hitbox
     private var btn3DRect = RectF()
+    private var btnTiltGaugeRect = RectF()
 
     // Integrated bottom-apron virtual control hitboxes (directly below the flippers, NO extra bar!)
     private var leftFlipperZone = RectF()
@@ -69,6 +71,7 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
     // Overlay buttons (Pause / Game Over)
     private var overlayPrimaryBtn = RectF()
     private var overlaySecondaryBtn = RectF()
+    private var overlayTertiaryBtn = RectF()
 
     // Safe system bar insets (updated via WindowInsets for edge-to-edge Android 15+)
     private var topInsetPx = 0f
@@ -128,6 +131,7 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
         isFocusableInTouchMode = true
         soundEngine.enabled = scoreStore.isSoundEnabled()
         hapticsEnabled = scoreStore.isHapticsEnabled()
+        engine.tiltConfig = scoreStore.getTiltConfig()
         loadTable(TableCatalog.getById(scoreStore.getLastTableId()))
 
         setOnApplyWindowInsetsListener { _, insets ->
@@ -179,6 +183,19 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
         running = false
         removeCallbacks(frameCallback)
         engine.setPaused(true)
+    }
+
+    fun applyTiltConfig(cfg: TiltConfig) {
+        scoreStore.setTiltConfig(cfg)
+        engine.tiltConfig = cfg
+        invalidate()
+    }
+
+    fun reloadTiltConfig(): TiltConfig {
+        val cfg = scoreStore.getTiltConfig()
+        engine.tiltConfig = cfg
+        invalidate()
+        return cfg
     }
 
     fun applySensorNudge(dx: Float, dy: Float, strength: Float) {
@@ -265,13 +282,25 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
         leftFlipperZone = RectF(boardRect.left + zonePad, zoneTop, launchZone.left - zonePad, zoneBot)
         rightFlipperZone = RectF(launchZone.right + zonePad, zoneTop, boardRect.right - zonePad, zoneBot)
 
+        // Plumb-Bob Tilt gauge hitbox in top-left cabinet corner
+        val gaugeR = 17f * dp
+        val gaugeCx = boardRect.left + gaugeR + 8f * dp
+        val gaugeCy = boardRect.top + gaugeR + 8f * dp
+        btnTiltGaugeRect = RectF(
+            gaugeCx - gaugeR - 6f * dp,
+            gaugeCy - gaugeR - 6f * dp,
+            gaugeCx + gaugeR + 6f * dp,
+            gaugeCy + gaugeR + 12f * dp
+        )
+
         // Overlay modal buttons
         val modalW = fw * 0.68f
         val modalBtnH = (48f * dp).coerceIn(fh * 0.055f, fh * 0.085f)
         val cx = fw / 2f
-        val cy = boardRect.centerY() + 24f * dp
+        val cy = boardRect.centerY() + 10f * dp
         overlayPrimaryBtn = RectF(cx - modalW / 2f, cy, cx + modalW / 2f, cy + modalBtnH)
         overlaySecondaryBtn = RectF(cx - modalW / 2f, cy + modalBtnH + 12f * dp, cx + modalW / 2f, cy + modalBtnH * 2f + 12f * dp)
+        overlayTertiaryBtn = RectF(cx - modalW / 2f, cy + modalBtnH * 2f + 24f * dp, cx + modalW / 2f, cy + modalBtnH * 3f + 24f * dp)
     }
 
     private fun processGameEvents() {
@@ -1819,9 +1848,11 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
         val r = 17f * dp
         val cx = boardRect.left + r + 8f * dp
         val cy = boardRect.top + r + 8f * dp
+        val enabled = engine.tiltConfig.enabled
         val flash = engine.tiltContactFlash
         val tilted = engine.tilted
         val warnings = engine.tiltWarnings
+        val maxW = engine.tiltConfig.effectiveMaxWarnings()
 
         // Dark recessed housing
         fillPaint.color = 0xAA0A101E.toInt()
@@ -1829,19 +1860,31 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
 
         // Outer conductive brass tilt contact ring
         val ringCol = when {
+            !enabled -> 0xFF475569.toInt()
             tilted -> 0xFFFF1744.toInt()
             flash > 0.15f -> Color.WHITE
-            warnings >= 2 -> 0xFFFF5252.toInt()
-            warnings == 1 -> 0xFFFFB300.toInt()
+            warnings >= maxW - 1 && warnings > 0 -> 0xFFFF5252.toInt()
+            warnings > 0 -> 0xFFFFB300.toInt()
             else -> 0xFF94A3B8.toInt()
         }
         strokePaint.color = ringCol
         strokePaint.strokeWidth = (2.2f + flash * 1.5f) * dp
         canvas.drawCircle(cx, cy, r, strokePaint)
 
-        // Hanging pendulum rod & brass plumb-bob weight
-        val bx = cx + engine.tiltBobX.coerceIn(-1f, 1f) * (r - 4.5f * dp)
-        val by = cy + engine.tiltBobY.coerceIn(-1f, 1f) * (r - 4.5f * dp)
+        if (!enabled) {
+            textPaint.textAlign = Paint.Align.CENTER
+            textPaint.textSize = 8.5f * dp
+            textPaint.color = 0xFF94A3B8.toInt()
+            val yOff = (textPaint.descent() + textPaint.ascent()) * 0.5f
+            canvas.drawText("OFF", cx, cy - yOff, textPaint)
+            return
+        }
+
+        // Hanging pendulum rod & brass plumb-bob weight (strictly finite-guarded!)
+        val safeBobX = if (engine.tiltBobX.isFinite()) engine.tiltBobX.coerceIn(-1f, 1f) else 0f
+        val safeBobY = if (engine.tiltBobY.isFinite()) engine.tiltBobY.coerceIn(-1f, 1f) else 0f
+        val bx = cx + safeBobX * (r - 4.5f * dp)
+        val by = cy + safeBobY * (r - 4.5f * dp)
         strokePaint.color = 0x99CBD5E1.toInt()
         strokePaint.strokeWidth = 1.4f * dp
         canvas.drawLine(cx, cy, bx, by, strokePaint)
@@ -1851,18 +1894,20 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
         strokePaint.strokeWidth = 1f * dp
         canvas.drawCircle(bx, by, 4.2f * dp, strokePaint)
 
-        // Tiny 3-warning indicator pips underneath ring
+        // Dynamic warning indicator pips underneath ring
         val pipY = cy + r + 6.5f * dp
-        for (i in 0 until PinballEngine.TILT_MAX_WARNINGS) {
-            val px = cx + (i - 1) * 7f * dp
+        val pipStep = (6.5f * dp).coerceAtMost((r * 2f) / maxW.coerceAtLeast(1))
+        val startPipX = cx - (maxW - 1) * pipStep * 0.5f
+        for (i in 0 until maxW) {
+            val px = startPipX + i * pipStep
             val lit = i < warnings || tilted
             fillPaint.color = when {
                 tilted -> 0xFFFF1744.toInt()
-                lit && warnings >= 2 -> 0xFFFF5252.toInt()
+                lit && warnings >= maxW - 1 -> 0xFFFF5252.toInt()
                 lit -> 0xFFFFB300.toInt()
                 else -> 0x55475569
             }
-            canvas.drawCircle(px, pipY, 2.4f * dp, fillPaint)
+            canvas.drawCircle(px, pipY, 2.2f * dp, fillPaint)
         }
     }
 
@@ -1871,7 +1916,7 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
         canvas.drawRect(boardRect, fillPaint)
 
         val cx = width / 2f
-        val titleY = boardRect.centerY() - 90f
+        val titleY = boardRect.centerY() - 95f
         textPaint.textAlign = Paint.Align.CENTER
         textPaint.color = 0xFFFFD54F.toInt()
         textPaint.textSize = (width * 0.085f).coerceIn(38f, 72f)
@@ -1880,15 +1925,16 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
 
         textPaint.color = Color.WHITE
         textPaint.textSize = (width * 0.048f).coerceIn(24f, 40f)
-        canvas.drawText("Puntuación: ${String.format("%,d", engine.score)}", cx, titleY + 58f, textPaint)
+        canvas.drawText("Puntuación: ${String.format("%,d", engine.score)}", cx, titleY + 56f, textPaint)
 
         subTextPaint.color = 0xFF80CBC4.toInt()
         subTextPaint.textSize = (width * 0.036f).coerceIn(18f, 30f)
-        canvas.drawText("Récord en ${engine.table.name}: ${String.format("%,d", highScore)}", cx, titleY + 100f, subTextPaint)
+        canvas.drawText("Récord en ${engine.table.name}: ${String.format("%,d", highScore)}", cx, titleY + 96f, subTextPaint)
 
         val primaryText = if (engine.phase == PinballEngine.Phase.GAMEOVER) "JUGAR DE NUEVO" else "CONTINUAR"
         drawHudButton(canvas, overlayPrimaryBtn, primaryText, engine.table.theme.accentPrimary, Color.BLACK)
         drawHudButton(canvas, overlaySecondaryBtn, "CAMBIAR MESA", 0xFF1E293B.toInt(), Color.WHITE)
+        drawHudButton(canvas, overlayTertiaryBtn, "⚙ AJUSTES PÉNDULO TILT", 0xFF1E293B.toInt(), 0xFF80D8FF.toInt())
     }
 
     private fun absCos(a: Float): Float {
@@ -1913,93 +1959,123 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
     // =========================================================================
     // MULTITOUCH INPUT HANDLING
     // =========================================================================
-override fun onTouchEvent(event: MotionEvent): Boolean {
-    val actionMasked = event.actionMasked
-    val actionIndex = event.actionIndex
-    val pointerId = event.getPointerId(actionIndex)
+    private fun clearTouchState() {
+        activeLeftPointers.clear()
+        activeRightPointers.clear()
+        if (plungerPointerId != -1) {
+            plungerPointerId = -1
+            engine.plungerHeld = false
+        }
+        syncControls()
+    }
 
-    if (engine.phase == PinballEngine.Phase.PAUSED || engine.phase == PinballEngine.Phase.GAMEOVER) {
-        if (actionMasked == MotionEvent.ACTION_DOWN) {
-            val x = event.x
-            val y = event.y
-            if (overlayPrimaryBtn.contains(x, y)) {
-                if (engine.phase == PinballEngine.Phase.GAMEOVER) engine.resetGame(engine.table)
-                else engine.togglePause()
-                invalidate()
-                return true
+    private fun hitRect(rect: RectF, x: Float, y: Float, slopPx: Float): Boolean =
+        x >= rect.left - slopPx && x <= rect.right + slopPx && y >= rect.top - slopPx && y <= rect.bottom + slopPx
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val actionMasked = event.actionMasked
+        val actionIndex = event.actionIndex
+        val pointerId = event.getPointerId(actionIndex)
+        val isTapDown = actionMasked == MotionEvent.ACTION_DOWN || actionMasked == MotionEvent.ACTION_POINTER_DOWN
+        val tapX = event.getX(actionIndex)
+        val tapY = event.getY(actionIndex)
+        val slop = 4f * resources.displayMetrics.density
+
+        if (engine.phase == PinballEngine.Phase.PAUSED || engine.phase == PinballEngine.Phase.GAMEOVER) {
+            if (isTapDown) {
+                when {
+                    overlayPrimaryBtn.contains(tapX, tapY) -> {
+                        if (engine.phase == PinballEngine.Phase.GAMEOVER) engine.resetGame(engine.table)
+                        else engine.togglePause()
+                        invalidate()
+                    }
+                    overlaySecondaryBtn.contains(tapX, tapY) || hitRect(btnTablesRect, tapX, tapY, slop) -> {
+                        clearTouchState()
+                        callbacks?.onOpenTablePicker()
+                    }
+                    overlayTertiaryBtn.contains(tapX, tapY) || hitRect(btnTiltGaugeRect, tapX, tapY, slop) -> {
+                        clearTouchState()
+                        callbacks?.onOpenTiltSettings()
+                    }
+                    hitRect(btn3DRect, tapX, tapY, slop) -> {
+                        clearTouchState()
+                        callbacks?.onOpenGLDemo()
+                    }
+                    hitRect(btnSoundRect, tapX, tapY, slop) -> {
+                        soundEngine.enabled = !soundEngine.enabled
+                        scoreStore.setSoundEnabled(soundEngine.enabled)
+                        callbacks?.onSoundToggled(soundEngine.enabled)
+                        invalidate()
+                    }
+                    hitRect(btnPauseRect, tapX, tapY, slop) && engine.phase == PinballEngine.Phase.PAUSED -> {
+                        engine.togglePause()
+                        invalidate()
+                    }
+                }
             }
-            if (overlaySecondaryBtn.contains(x, y) || btnTablesRect.contains(x, y)) {
-                callbacks?.onOpenTablePicker()
-                return true
+            return true
+        }
+
+        // Top HUD & Plumb-Bob Tilt gauge respond cleanly on BOTH single-touch AND multitouch (even while holding a flipper!)
+        if (isTapDown) {
+            when {
+                hitRect(btnTablesRect, tapX, tapY, slop) -> {
+                    clearTouchState()
+                    callbacks?.onOpenTablePicker()
+                    return true
+                }
+                hitRect(btnSoundRect, tapX, tapY, slop) -> {
+                    soundEngine.enabled = !soundEngine.enabled
+                    scoreStore.setSoundEnabled(soundEngine.enabled)
+                    callbacks?.onSoundToggled(soundEngine.enabled)
+                    invalidate()
+                    return true
+                }
+                hitRect(btnPauseRect, tapX, tapY, slop) -> {
+                    clearTouchState()
+                    engine.togglePause()
+                    invalidate()
+                    return true
+                }
+                hitRect(btn3DRect, tapX, tapY, slop) -> {
+                    clearTouchState()
+                    callbacks?.onOpenGLDemo()
+                    return true
+                }
+                hitRect(btnTiltGaugeRect, tapX, tapY, slop) -> {
+                    clearTouchState()
+                    callbacks?.onOpenTiltSettings()
+                    return true
+                }
             }
-            if (btnPauseRect.contains(x, y) && engine.phase == PinballEngine.Phase.PAUSED) {
-                engine.togglePause()
-                invalidate()
-                return true
+        }
+
+        when (actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                assignPointer(pointerId, tapX, tapY)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                for (i in 0 until event.pointerCount) {
+                    val pid = event.getPointerId(i)
+                    val x = event.getX(i)
+                    val y = event.getY(i)
+                    if (pid == plungerPointerId) continue
+                    val inLeft = isInLeftFlipperArea(x, y)
+                    val inRight = isInRightFlipperArea(x, y)
+                    if (inLeft) activeLeftPointers.add(pid) else activeLeftPointers.remove(pid)
+                    if (inRight) activeRightPointers.add(pid) else activeRightPointers.remove(pid)
+                }
+                syncControls()
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                releasePointer(pointerId)
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                clearTouchState()
             }
         }
         return true
     }
-
-    if (actionMasked == MotionEvent.ACTION_DOWN) {
-        val x = event.x
-        val y = event.y
-        if (btnTablesRect.contains(x, y)) {
-            callbacks?.onOpenTablePicker()
-            return true
-        }
-        if (btnSoundRect.contains(x, y)) {
-            soundEngine.enabled = !soundEngine.enabled
-            scoreStore.setSoundEnabled(soundEngine.enabled)
-            callbacks?.onSoundToggled(soundEngine.enabled)
-            invalidate()
-            return true
-        }
-        if (btnPauseRect.contains(x, y)) {
-            engine.togglePause()
-            invalidate()
-            return true
-        }
-        if (btn3DRect.contains(x, y)) {
-            callbacks?.onOpenGLDemo()
-            return true
-        }
-    }
-
-    when (actionMasked) {
-        MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
-            val x = event.getX(actionIndex)
-            val y = event.getY(actionIndex)
-            assignPointer(pointerId, x, y)
-        }
-        MotionEvent.ACTION_MOVE -> {
-            for (i in 0 until event.pointerCount) {
-                val pid = event.getPointerId(i)
-                val x = event.getX(i)
-                val y = event.getY(i)
-                if (pid == plungerPointerId) continue
-                val inLeft = isInLeftFlipperArea(x, y)
-                val inRight = isInRightFlipperArea(x, y)
-                if (inLeft) activeLeftPointers.add(pid) else activeLeftPointers.remove(pid)
-                if (inRight) activeRightPointers.add(pid) else activeRightPointers.remove(pid)
-            }
-            syncControls()
-        }
-        MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
-            releasePointer(pointerId)
-        }
-        MotionEvent.ACTION_CANCEL -> {
-            activeLeftPointers.clear()
-            activeRightPointers.clear()
-            if (plungerPointerId != -1) {
-                plungerPointerId = -1
-                engine.plungerHeld = false
-            }
-            syncControls()
-        }
-    }
-    return true
-}
 
     override fun performClick(): Boolean {
         super.performClick()

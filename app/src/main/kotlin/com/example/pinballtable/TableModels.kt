@@ -498,3 +498,34 @@ sealed class GameEvent {
     object ExtraBallAwarded : GameEvent()
     data class GameOver(val finalScore: Int) : GameEvent()
 }
+
+/**
+ * User-customizable configuration for the hardware motion sensors and physical Plumb-Bob Tilt pendulum.
+ */
+data class TiltConfig(
+    val enabled: Boolean = true,
+    /** Lateral sideways cabinet bump along screen X axis. */
+    val lateralEnabled: Boolean = true,
+    /** Forward/up-table push along screen Y axis. */
+    val forwardEnabled: Boolean = true,
+    /** Perpendicular tap/lift along screen Z axis (out of/into screen surface). */
+    val zAxisEnabled: Boolean = false,
+    /** Rotation around the screen's vertical axis (Gyroscope Y — yaw/roll flick). */
+    val gyroVerticalAxisEnabled: Boolean = true,
+    /** In-plane twist around the axis perpendicular to the screen (Gyroscope Z). */
+    val gyroScreenNormalEnabled: Boolean = true,
+    /** Sensor trigger sensitivity in [0f..1f] (higher = triggers on lighter movements). */
+    val sensitivity: Float = 0.50f,
+    /** Brass plumb-bob cone height / strictness in [0f..1f] (0 = forgiving, 1 = tournament strict). */
+    val pendulumStrictness: Float = 0.50f,
+    /** Physical nudge impulse delivered to the ball in [0f..1f]. */
+    val nudgePower: Float = 0.55f,
+    /** Number of plumb-bob ring contacts before full TILT locks the table (1..5). */
+    val maxWarnings: Int = 3
+) {
+    fun effectiveBobKickGain(): Float = 2.8f + pendulumStrictness.coerceIn(0f, 1f) * 3.6f // 2.8 .. 6.4 (4.6 at 0.5)
+    fun effectiveBallImpulse(): Float = 120f + nudgePower.coerceIn(0f, 1f) * 220f       // 120 .. 340 (241 at 0.55)
+    fun effectiveMaxWarnings(): Int = maxWarnings.coerceIn(1, 5)
+    fun effectiveAccelThreshold(): Float = 6.8f - sensitivity.coerceIn(0f, 1f) * 4.4f    // 6.8 .. 2.4 m/s^2 (4.6 at 0.5)
+    fun effectiveGyroThreshold(): Float = 5.0f - sensitivity.coerceIn(0f, 1f) * 3.2f     // 5.0 .. 1.8 rad/s (3.4 at 0.5)
+}

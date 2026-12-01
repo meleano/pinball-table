@@ -21,13 +21,15 @@ class MainActivity : Activity(), PinballView.HostCallbacks {
         setContentView(R.layout.activity_main)
         pinballView = findViewById(R.id.pinball_view)
         pinballView.callbacks = this
-        tiltSensor = TiltSensorController(this) { dx, dy, strength ->
+        val initialTilt = pinballView.reloadTiltConfig()
+        tiltSensor = TiltSensorController(this, initialTilt) { dx, dy, strength ->
             pinballView.applySensorNudge(dx, dy, strength)
         }
     }
 
     override fun onResume() {
         super.onResume()
+        tiltSensor.config = pinballView.reloadTiltConfig()
         pinballView.resumeGame()
         tiltSensor.start()
     }
@@ -67,6 +69,24 @@ class MainActivity : Activity(), PinballView.HostCallbacks {
         }
         @Suppress("DEPRECATION")
         startActivityForResult(intent, REQ_PLAY_3D)
+    }
+
+    override fun onOpenTiltSettings() {
+        val wasPlaying = pinballView.engine.phase == PinballEngine.Phase.PLAYING
+        if (wasPlaying) pinballView.engine.setPaused(true)
+        tiltSensor.stop()
+        TiltSettingsDialog.show(
+            context = this,
+            current = pinballView.engine.tiltConfig,
+            onSave = { cfg ->
+                pinballView.applyTiltConfig(cfg)
+                tiltSensor.config = cfg
+            },
+            onClosed = {
+                if (wasPlaying) pinballView.engine.setPaused(false)
+                tiltSensor.start()
+            }
+        )
     }
 
     @Deprecated("Deprecated in Java")

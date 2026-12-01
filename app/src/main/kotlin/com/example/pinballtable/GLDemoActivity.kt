@@ -65,13 +65,18 @@ class GLDemoActivity : Activity(), Pinball3DOverlayView.Callbacks {
         surfaceView.setRenderer(renderer)
         surfaceView.renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
 
-        tiltSensor = TiltSensorController(this) { dx, dy, strength ->
+        val initialTilt = scoreStore.getTiltConfig()
+        renderer.engine.tiltConfig = initialTilt
+        tiltSensor = TiltSensorController(this, initialTilt) { dx, dy, strength ->
             surfaceView.queueEvent { renderer.nudgeOnGLThread(dx, dy, strength) }
         }
     }
 
     override fun onResume() {
         super.onResume()
+        val cfg = scoreStore.getTiltConfig()
+        tiltSensor.config = cfg
+        surfaceView.queueEvent { renderer.setTiltConfigOnGLThread(cfg) }
         surfaceView.onResume()
         tiltSensor.start()
     }
@@ -190,6 +195,25 @@ class GLDemoActivity : Activity(), Pinball3DOverlayView.Callbacks {
 
     override fun onRestartGame() {
         surfaceView.queueEvent { renderer.resetGameOnGLThread() }
+    }
+
+    override fun onOpenTiltSettings() {
+        val wasPlaying = overlayView.snapshot?.phase == PinballEngine.Phase.PLAYING
+        if (wasPlaying) surfaceView.queueEvent { renderer.setPausedOnGLThread(true) }
+        tiltSensor.stop()
+        TiltSettingsDialog.show(
+            context = this,
+            current = scoreStore.getTiltConfig(),
+            onSave = { cfg ->
+                scoreStore.setTiltConfig(cfg)
+                tiltSensor.config = cfg
+                surfaceView.queueEvent { renderer.setTiltConfigOnGLThread(cfg) }
+            },
+            onClosed = {
+                if (wasPlaying) surfaceView.queueEvent { renderer.setPausedOnGLThread(false) }
+                tiltSensor.start()
+            }
+        )
     }
 
     @Deprecated("Deprecated in Java")
