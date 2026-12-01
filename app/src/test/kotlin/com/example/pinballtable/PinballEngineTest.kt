@@ -517,4 +517,84 @@ class PinballEngineTest {
             assertTrue("Right upper flipper must swing up on $id", kotlin.math.abs(engine.upperFlipperAngles[1] - init1) > 0.5f)
         }
     }
+
+    @Test
+    fun plumbBobTiltNudgesBallWarnsAndDisablesFlippersOnTilt() {
+        val table = TableCatalog.getById("playpager_classic")
+        val engine = PinballEngine(table)
+        engine.releasePlunger()
+        engine.balls.clear()
+        engine.balls.add(PinballEngine.Ball(x = 252f, y = 500f, vx = 0f, vy = 0f, inPlungerLane = false))
+
+        // 1. Gentle lateral nudge pushes ball right and swings plumb bob left without triggering warning
+        engine.nudge(dirX = 1f, dirY = 0f, strength = 0.65f)
+        assertTrue("Lateral nudge must impart positive X velocity to ball", engine.balls.first().vx > 100f)
+        repeat(15) { engine.step(1f / 60f) }
+        assertEquals("Gentle single nudge must not trigger a tilt warning", 0, engine.tiltWarnings)
+        assertFalse("Table must not be tilted after a gentle nudge", engine.tilted)
+
+        // 2. Repeated violent lateral shakes drive the plumb bob into the contact ring until TILT (3 contacts)
+        var warningEvents = 0
+        var tiltEvent = false
+        for (cycle in 0 until 8) {
+            if (engine.tilted) break
+            engine.balls[0].x = 252f
+            engine.balls[0].y = 500f
+            engine.balls[0].vx = 0f
+            engine.balls[0].vy = 0f
+            val dir = if (cycle % 2 == 0) 1f else -1f
+            engine.nudge(dirX = dir, dirY = 0f, strength = 1.75f)
+            repeat(30) {
+                engine.step(1f / 60f)
+                for (ev in engine.drainEvents()) {
+                    if (ev is GameEvent.TiltWarning) warningEvents++
+                    if (ev is GameEvent.TiltTriggered) tiltEvent = true
+                }
+            }
+        }
+        assertTrue("Repeated hard shakes must emit TiltWarning events", warningEvents >= 2)
+        assertTrue("3rd ring contact must emit TiltTriggered", tiltEvent)
+        assertTrue("Engine must be in TILT state", engine.tilted)
+
+        // 3. While tilted, flippers drop dead and bumper hits score 0
+        val scoreAtTilt = engine.score
+        engine.leftFlipperPressed = true
+        engine.rightFlipperPressed = true
+        val b = table.bumpers.first()
+        engine.balls[0].x = b.x
+        engine.balls[0].y = b.y + b.radius + 8f
+        engine.balls[0].vx = 0f
+        engine.balls[0].vy = -300f
+        repeat(15) { engine.step(1f / 60f) }
+        assertEquals("Left flipper must remain at rest while tilted", PinballEngine.LEFT_REST_ANGLE, engine.leftFlipperAngle, 0.02f)
+        assertEquals("Right flipper must remain at rest while tilted", PinballEngine.RIGHT_REST_ANGLE, engine.rightFlipperAngle, 0.02f)
+        assertEquals("No points may be scored while tilted", scoreAtTilt, engine.score)
+
+        // 4. Draining the tilted ball forfeits Ball Save and resets TILT cleanly for next ball
+        engine.balls[0].x = TableCatalog.PLAY_CENTER_X
+        engine.balls[0].y = PinballEngine.WORLD_H + 40f
+        engine.step(1f / 60f)
+        assertFalse("Tilt must clear when next ball is served", engine.tilted)
+        assertEquals("Tilt warnings must reset on next ball", 0, engine.tiltWarnings)
+        assertEquals("Tilted ball drain must forfeit Ball Save and decrement ballsRemaining", PinballEngine.INITIAL_BALLS - 1, engine.ballsRemaining)
+    }
+
+    @Test
+    fun circusRetroSideChannelsNeverTrapBallBehindCaptiveCorridors() {
+        val table = TableCatalog.getById("zac_circus_em")
+        for (startX in listOf(40f, 464f)) {
+            val engine = PinballEngine(table)
+            engine.balls.clear()
+            engine.balls.add(PinballEngine.Ball(x = startX, y = 450f, vx = 0f, vy = 40f, inPlungerLane = false))
+            var maxY = 450f
+            repeat(120) {
+                engine.step(1f / 60f)
+                engine.balls.firstOrNull()?.let { if (it.y > maxY) maxY = it.y }
+            }
+            assertTrue(
+                "Ball dropped behind captive corridor at x=$startX on zac_circus_em got trapped (maxY=$maxY)",
+                maxY > 680f
+            )
+        }
+    }
 }

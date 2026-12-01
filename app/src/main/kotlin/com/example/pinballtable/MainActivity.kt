@@ -14,21 +14,27 @@ class MainActivity : Activity(), PinballView.HostCallbacks {
     }
 
     private lateinit var pinballView: PinballView
+    private lateinit var tiltSensor: TiltSensorController
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         pinballView = findViewById(R.id.pinball_view)
         pinballView.callbacks = this
+        tiltSensor = TiltSensorController(this) { dx, dy, strength ->
+            pinballView.applySensorNudge(dx, dy, strength)
+        }
     }
 
     override fun onResume() {
         super.onResume()
         pinballView.resumeGame()
+        tiltSensor.start()
     }
 
     override fun onPause() {
         super.onPause()
+        tiltSensor.stop()
         pinballView.pauseGame()
     }
 

@@ -1863,12 +1863,12 @@ object TableCatalog {
                 SaucerDef("em_s3", 252f, 495f, 20f, Vec2(0.15f, -0.98f), 620f, 1500, true, 0xFF4CAF50.toInt())
             ),
             captiveBalls = listOf(
-                CaptiveBallDef("cb_em_l", "DIANA CIRCO IZQ", Vec2(72f, 505f), Vec2(56f, 438f), 350, 1400, true, 0xFFFF5252.toInt()),
-                CaptiveBallDef("cb_em_r", "DIANA CIRCO DER", Vec2(432f, 505f), Vec2(448f, 438f), 350, 1400, true, 0xFFFFD54F.toInt())
+                CaptiveBallDef("cb_em_l", "DIANA CIRCO IZQ", Vec2(98f, 470f), Vec2(82f, 410f), 350, 1400, true, 0xFFFF5252.toInt()),
+                CaptiveBallDef("cb_em_r", "DIANA CIRCO DER", Vec2(406f, 470f), Vec2(422f, 410f), 350, 1400, true, 0xFFFFD54F.toInt())
             ),
             standupTargets = listOf(
-                StandupTargetDef("st_em_1", "1000", Vec2(40f, 520f), Vec2(40f, 565f), 600, true, 0xFFFFD54F.toInt()),
-                StandupTargetDef("st_em_2", "1000", Vec2(464f, 520f), Vec2(464f, 565f), 600, true, 0xFFFF5252.toInt())
+                StandupTargetDef("st_em_1", "1000", Vec2(24f, 545f), Vec2(24f, 590f), 600, true, 0xFFFFD54F.toInt()),
+                StandupTargetDef("st_em_2", "1000", Vec2(480f, 545f), Vec2(480f, 590f), 600, true, 0xFFFF5252.toInt())
             ),
             kickback = KickbackDef(34f, 822f),
             leftFlipperX = lower.leftFlipperX, rightFlipperX = lower.rightFlipperX,

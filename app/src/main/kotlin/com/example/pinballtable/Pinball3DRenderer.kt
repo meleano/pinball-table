@@ -56,7 +56,12 @@ class Pinball3DRenderer(
         val rightPressed: Boolean,
         val bannerText: String?,
         val bannerTimer: Float,
-        val cameraLabel: String
+        val cameraLabel: String,
+        val tiltBobX: Float = 0f,
+        val tiltBobY: Float = 0f,
+        val tiltWarnings: Int = 0,
+        val tilted: Boolean = false,
+        val tiltContactFlash: Float = 0f
     )
 
     companion object {
@@ -217,6 +222,10 @@ class Pinball3DRenderer(
         publishSnapshot()
     }
 
+    fun nudgeOnGLThread(dx: Float, dy: Float, strength: Float) {
+        engine.nudge(dx, dy, strength)
+    }
+
     fun cycleCamera(): CameraPreset {
         val all = CameraPreset.values()
         cameraPreset = all[(cameraPreset.ordinal + 1) % all.size]
@@ -302,11 +311,13 @@ class Pinball3DRenderer(
         camTargetZ += (desiredZ - camTargetZ) * smooth
 
         val dist = max(requiredFrontDepth + 3.2f * cos(pitchRad), 11.2f)
-        val eyeX = camTargetX * 0.65f
+        val shakeX = engine.nudgeShakeX * S * 0.75f
+        val shakeZ = engine.nudgeShakeY * S * 0.65f
+        val eyeX = camTargetX * 0.65f + shakeX
         val eyeY = sin(pitchRad) * dist
-        val eyeZ = camTargetZ + cos(pitchRad) * dist
+        val eyeZ = camTargetZ + cos(pitchRad) * dist + shakeZ
         val eye = Vec3(eyeX, eyeY, eyeZ)
-        view = Mat4.lookAt(eye, Vec3(camTargetX, 0f, camTargetZ), Vec3(0f, 1f, 0f))
+        view = Mat4.lookAt(eye, Vec3(camTargetX + shakeX, 0f, camTargetZ + shakeZ), Vec3(0f, 1f, 0f))
 
         // 1. Textured 3D Playfield Surface (Y = 0)
         drawTexturedPlayfield()
@@ -388,7 +399,12 @@ class Pinball3DRenderer(
                 rightPressed = engine.rightFlipperPressed,
                 bannerText = engine.bannerText,
                 bannerTimer = engine.bannerTimer,
-                cameraLabel = cameraPreset.label
+                cameraLabel = cameraPreset.label,
+                tiltBobX = engine.tiltBobX,
+                tiltBobY = engine.tiltBobY,
+                tiltWarnings = engine.tiltWarnings,
+                tilted = engine.tilted,
+                tiltContactFlash = engine.tiltContactFlash
             )
         )
     }

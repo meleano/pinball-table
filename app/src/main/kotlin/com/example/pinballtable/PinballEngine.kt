@@ -47,6 +47,15 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
         const val INITIAL_BALLS = 3
         const val MAX_MULTIPLIER = 5
         const val MAX_ACTIVE_BALLS = 3
+
+        // Authentic mechanical Plumb-Bob Tilt pendulum constants (brass cone hanging inside contact ring)
+        const val TILT_MAX_WARNINGS = 3
+        const val TILT_RING_RADIUS = 1.0f
+        const val TILT_SPRING_K = 26.0f
+        const val TILT_DAMPING = 2.1f
+        const val TILT_BOB_KICK_GAIN = 4.5f
+        const val TILT_CONTACT_COOLDOWN = 0.42f
+        const val NUDGE_BALL_IMPULSE = 235f
     }
 
     data class Ball(
@@ -140,6 +149,26 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
     var bashToyFlash: Float = 0f
         private set
 
+    /** Mechanical Plumb-Bob Tilt pendulum state (normalized inside contact ring radius = 1.0). */
+    var tiltBobX: Float = 0f
+        private set
+    var tiltBobY: Float = 0f
+        private set
+    private var tiltBobVx: Float = 0f
+    private var tiltBobVy: Float = 0f
+    var tiltWarnings: Int = 0
+        private set
+    var tilted: Boolean = false
+        private set
+    var tiltContactFlash: Float = 0f
+        private set
+    private var tiltContactCooldown: Float = 0f
+    /** Visual cabinet jolt offset (world px) after a player nudge. */
+    var nudgeShakeX: Float = 0f
+        private set
+    var nudgeShakeY: Float = 0f
+        private set
+
     /** Precomputed island polygon edges for fast substep collision. */
     private var islandEdges: List<WallSegment> = emptyList()
 
@@ -197,6 +226,7 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
         ballSaveTimer = 0f
         bashToyHits = 0
         bashToyFlash = 0f
+        resetTiltState()
         islandEdges = table.islands.flatMap { isl ->
             val pts = isl.points
             if (pts.size < 2) emptyList()
@@ -312,6 +342,54 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
         pendingEvents.add(GameEvent.PlungerRelease(power))
     }
 
+    private fun resetTiltState() {
+        tiltBobX = 0f
+        tiltBobY = 0f
+        tiltBobVx = 0f
+        tiltBobVy = 0f
+        tiltWarnings = 0
+        tilted = false
+        tiltContactFlash = 0f
+        tiltContactCooldown = 0f
+        nudgeShakeX = 0f
+        nudgeShakeY = 0f
+    }
+
+    /**
+     * Applies a physical lateral/forward table nudge from phone motion sensors (accelerometer / gyroscope).
+     * Impulses active in-play balls AND swings the hanging plumb-bob pendulum in the opposite inertial direction;
+     * excessive or rapid nudges cause the plumb bob to strike the conductive tilt ring (warnings -> TILT).
+     */
+    fun nudge(dirX: Float, dirY: Float = 0f, strength: Float = 1f) {
+        if (phase != Phase.PLAYING) return
+        val activeInPlay = balls.any { !it.inPlungerLane }
+        if (!activeInPlay) return
+
+        val clampedStrength = strength.coerceIn(0.15f, 1.8f)
+        val rawLen = sqrt(dirX * dirX + dirY * dirY)
+        if (rawLen < 1e-4f) return
+        val nx = (dirX / rawLen) * clampedStrength
+        val ny = (dirY / rawLen) * clampedStrength
+
+        // Brief visual cabinet jolt
+        nudgeShakeX = (nudgeShakeX + nx * 9f).coerceIn(-16f, 16f)
+        nudgeShakeY = (nudgeShakeY + ny * 7f).coerceIn(-12f, 12f)
+
+        // Inertial swing impulse on the hanging plumb-bob pendulum (lags opposite to cabinet shove)
+        tiltBobVx -= nx * TILT_BOB_KICK_GAIN
+        tiltBobVy -= ny * TILT_BOB_KICK_GAIN
+
+        // Physical impulse to free-rolling balls in play (while not locked inside ramps/holes/tilted)
+        if (!tilted) {
+            for (ball in balls) {
+                if (ball.inPlungerLane || ball.isOnRamp || ball.isInSinkhole || ball.isInVuk || ball.saucerHoldTimer > 0f) continue
+                ball.vx += nx * NUDGE_BALL_IMPULSE
+                ball.vy += ny * NUDGE_BALL_IMPULSE * 0.72f
+            }
+        }
+        pendingEvents.add(GameEvent.TableNudge(nx, ny))
+    }
+
     fun drainEvents(): List<GameEvent> {
         if (pendingEvents.isEmpty()) return emptyList()
         val copy = pendingEvents.toList()
@@ -330,12 +408,14 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
 
         decayTimers(clampedDt)
 
-        if (leftFlipperPressed && !prevLeftPressed) pendingEvents.add(GameEvent.FlipperUp)
-        else if (!leftFlipperPressed && prevLeftPressed) pendingEvents.add(GameEvent.FlipperDown)
-        if (rightFlipperPressed && !prevRightPressed) pendingEvents.add(GameEvent.FlipperUp)
-        else if (!rightFlipperPressed && prevRightPressed) pendingEvents.add(GameEvent.FlipperDown)
-        prevLeftPressed = leftFlipperPressed
-        prevRightPressed = rightFlipperPressed
+        val effLeft = leftFlipperPressed && !tilted
+        val effRight = rightFlipperPressed && !tilted
+        if (effLeft && !prevLeftPressed) pendingEvents.add(GameEvent.FlipperUp)
+        else if (!effLeft && prevLeftPressed) pendingEvents.add(GameEvent.FlipperDown)
+        if (effRight && !prevRightPressed) pendingEvents.add(GameEvent.FlipperUp)
+        else if (!effRight && prevRightPressed) pendingEvents.add(GameEvent.FlipperDown)
+        prevLeftPressed = effLeft
+        prevRightPressed = effRight
 
         if (plungerHeld && isLaunchAvailable()) {
             plungerCharge = (plungerCharge + clampedDt * 1.15f).coerceAtMost(1f)
@@ -345,6 +425,7 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
 
         val subDt = clampedDt / SUBSTEPS
         for (stepIdx in 0 until SUBSTEPS) {
+            updatePlumbBobSubstep(subDt)
             updateFlippers(subDt)
             updateCaptiveBallsSubstep(subDt)
             updateMovingTargetsSubstep(subDt)
@@ -435,6 +516,53 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
         if (bashToyFlash > 0f) {
             bashToyFlash = (bashToyFlash - dt * 5f).coerceAtLeast(0f)
         }
+        if (tiltContactFlash > 0f) {
+            tiltContactFlash = (tiltContactFlash - dt * 3.0f).coerceAtLeast(0f)
+        }
+        if (tiltContactCooldown > 0f) {
+            tiltContactCooldown = (tiltContactCooldown - dt).coerceAtLeast(0f)
+        }
+        val shakeDecay = exp(-14f * dt)
+        nudgeShakeX *= shakeDecay
+        nudgeShakeY *= shakeDecay
+        if (abs(nudgeShakeX) < 0.08f) nudgeShakeX = 0f
+        if (abs(nudgeShakeY) < 0.08f) nudgeShakeY = 0f
+    }
+
+    private fun updatePlumbBobSubstep(dt: Float) {
+        val ax = -TILT_SPRING_K * tiltBobX - TILT_DAMPING * tiltBobVx
+        val ay = -TILT_SPRING_K * tiltBobY - TILT_DAMPING * tiltBobVy
+        tiltBobVx += ax * dt
+        tiltBobVy += ay * dt
+        tiltBobX += tiltBobVx * dt
+        tiltBobY += tiltBobVy * dt
+
+        val dist = sqrt(tiltBobX * tiltBobX + tiltBobY * tiltBobY)
+        if (dist >= TILT_RING_RADIUS && dist > 1e-5f) {
+            val nx = tiltBobX / dist
+            val ny = tiltBobY / dist
+            tiltBobX = nx * TILT_RING_RADIUS
+            tiltBobY = ny * TILT_RING_RADIUS
+            val vn = tiltBobVx * nx + tiltBobVy * ny
+            if (vn > 0f) {
+                tiltBobVx -= 1.38f * vn * nx
+                tiltBobVy -= 1.38f * vn * ny
+            }
+            if (!tilted && tiltContactCooldown <= 0f) {
+                tiltContactCooldown = TILT_CONTACT_COOLDOWN
+                tiltContactFlash = 1f
+                tiltWarnings++
+                if (tiltWarnings >= TILT_MAX_WARNINGS) {
+                    tilted = true
+                    showBanner("¡TILT! MESA BLOQUEADA")
+                    bannerTimer = 3.2f
+                    pendingEvents.add(GameEvent.TiltTriggered)
+                } else {
+                    showBanner("¡AVISO TILT $tiltWarnings/$TILT_MAX_WARNINGS!")
+                    pendingEvents.add(GameEvent.TiltWarning(tiltWarnings, TILT_MAX_WARNINGS))
+                }
+            }
+        }
     }
 
     private fun stepAngle(current: Float, target: Float, upSpeed: Float, downSpeed: Float, isPressing: Boolean, dt: Float): Pair<Float, Float> {
@@ -449,18 +577,20 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
     }
 
     private fun updateFlippers(dt: Float) {
+        val leftActive = leftFlipperPressed && !tilted
+        val rightActive = rightFlipperPressed && !tilted
         val (lNext, lOm) = stepAngle(
             leftFlipperAngle,
-            if (leftFlipperPressed) LEFT_ACTIVE_ANGLE else LEFT_REST_ANGLE,
-            FLIPPER_UP_SPEED, FLIPPER_DOWN_SPEED, leftFlipperPressed, dt
+            if (leftActive) LEFT_ACTIVE_ANGLE else LEFT_REST_ANGLE,
+            FLIPPER_UP_SPEED, FLIPPER_DOWN_SPEED, leftActive, dt
         )
         leftFlipperAngle = lNext
         leftFlipperOmega = lOm
 
         val (rNext, rOm) = stepAngle(
             rightFlipperAngle,
-            if (rightFlipperPressed) RIGHT_ACTIVE_ANGLE else RIGHT_REST_ANGLE,
-            FLIPPER_UP_SPEED, FLIPPER_DOWN_SPEED, rightFlipperPressed, dt
+            if (rightActive) RIGHT_ACTIVE_ANGLE else RIGHT_REST_ANGLE,
+            FLIPPER_UP_SPEED, FLIPPER_DOWN_SPEED, rightActive, dt
         )
         rightFlipperAngle = rNext
         rightFlipperOmega = rOm
@@ -468,7 +598,7 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
         val ufs = table.allUpperFlippers
         for (i in ufs.indices) {
             val uf = ufs[i]
-            val pressed = if (uf.isRightSide) rightFlipperPressed else leftFlipperPressed
+            val pressed = if (uf.isRightSide) rightActive else leftActive
             val target = if (uf.isRightSide) {
                 if (pressed) RIGHT_ACTIVE_ANGLE else RIGHT_REST_ANGLE
             } else {
@@ -738,7 +868,7 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
             //    and arms kickbackDeflectDir so the instant it clears the divider top (y < 645), it curves
             //    decisively into the central playfield instead of dropping straight back into the same outlane!
             table.kickback?.let { kb ->
-                if (kickbackArmed) {
+                if (kickbackArmed && !tilted) {
                     val dx = ball.x - kb.x
                     val dy = ball.y - kb.y
                     if (dx * dx + dy * dy < (kb.radius + BALL_RADIUS) * (kb.radius + BALL_RADIUS) && ball.vy > 0f) {
@@ -756,14 +886,14 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
                 }
             }
 
-            // Gentle anti-stuck safeguard (never interrupts intentional ball cradling on a held flipper!)
-            val holdingAnyFlipper = leftFlipperPressed || rightFlipperPressed
+            // Anti-stuck safeguard (never interrupts intentional ball cradling on a held flipper!)
+            val holdingAnyFlipper = (leftFlipperPressed || rightFlipperPressed) && !tilted
             if (!ball.inPlungerLane && !holdingAnyFlipper) {
-                if (ball.vx * ball.vx + ball.vy * ball.vy < 14f * 14f) {
+                if (ball.vx * ball.vx + ball.vy * ball.vy < 18f * 18f) {
                     ball.stuckTimer += dt
                     if (ball.stuckTimer > 1.4f) {
-                        ball.vx += if (ball.x < TableCatalog.PLAY_CENTER_X) 150f else -150f
-                        ball.vy -= 210f
+                        ball.vx += if (ball.x < TableCatalog.PLAY_CENTER_X) 240f else -240f
+                        ball.vy -= 360f
                         ball.stuckTimer = 0f
                     }
                 } else {
@@ -1051,7 +1181,7 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
         val vn = ball.vx * nx + ball.vy * ny
         val onCooldown = (solenoidCooldowns[bumper.id] ?: 0f) > 0f
 
-        if (!onCooldown && vn < -35f) {
+        if (!tilted && !onCooldown && vn < -35f) {
             // Fire mechanical pop-bumper solenoid with slight natural scatter to avoid dead loops
             val scatter = (nextRandUnit() - 0.5f) * 0.16f
             val ca = cos(scatter)
@@ -1113,7 +1243,7 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
         val vn = ball.vx * nx + ball.vy * ny
         val onCooldown = (solenoidCooldowns[sling.id] ?: 0f) > 0f
         // Only fire solenoid on a firm hit (t in middle 75% of face, inward speed > 85) and lift upward to prevent ping-ponging into outlanes!
-        if (!onCooldown && vn < -85f && t in 0.12f..0.88f) {
+        if (!tilted && !onCooldown && vn < -85f && t in 0.12f..0.88f) {
             val liftDir = Vec2(nx * 0.62f, (ny - 0.65f)).normalized()
             val scatter = (nextRandUnit() - 0.5f) * 0.18f
             val ca = cos(scatter)
@@ -1515,8 +1645,8 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
     private fun handleBallDrained() {
         if (balls.isNotEmpty()) return
 
-        // Ball Saver active! Rescue the ball cleanly instead of losing a life
-        if (ballSaveTimer > 0f) {
+        // Ball Saver active! Rescue the ball cleanly instead of losing a life (forfeited on TILT)
+        if (ballSaveTimer > 0f && !tilted) {
             ballSaveTimer = 0f
             showBanner("¡BOLA SALVADA!")
             pendingEvents.add(GameEvent.BallSaved)
@@ -1534,12 +1664,14 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
         } else {
             multiplier = 1
             if (table.kickback != null) kickbackArmed = true
+            resetTiltState()
             spawnBallInPlunger()
             phase = Phase.READY
         }
     }
 
     private fun addScore(basePoints: Int): Int {
+        if (tilted) return 0
         val total = basePoints * multiplier
         score += total
         if (!extraBallAwarded && score >= table.extraBallScore) {

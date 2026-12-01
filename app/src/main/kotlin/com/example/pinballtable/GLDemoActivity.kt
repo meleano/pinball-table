@@ -23,6 +23,7 @@ class GLDemoActivity : Activity(), Pinball3DOverlayView.Callbacks {
     private lateinit var overlayView: Pinball3DOverlayView
     private lateinit var renderer: Pinball3DRenderer
     private lateinit var scoreStore: ScoreStore
+    private lateinit var tiltSensor: TiltSensorController
     private val soundEngine = SoundEngine()
     private var hapticsEnabled = true
     private var currentTableId: String = TableCatalog.tables.first().id
@@ -63,15 +64,21 @@ class GLDemoActivity : Activity(), Pinball3DOverlayView.Callbacks {
         surfaceView.setEGLConfigChooser(8, 8, 8, 8, 16, 0)
         surfaceView.setRenderer(renderer)
         surfaceView.renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+
+        tiltSensor = TiltSensorController(this) { dx, dy, strength ->
+            surfaceView.queueEvent { renderer.nudgeOnGLThread(dx, dy, strength) }
+        }
     }
 
     override fun onResume() {
         super.onResume()
         surfaceView.onResume()
+        tiltSensor.start()
     }
 
     override fun onPause() {
         super.onPause()
+        tiltSensor.stop()
         overlayView.clearTouchState()
         surfaceView.queueEvent { renderer.setPausedOnGLThread(true) }
         surfaceView.onPause()
@@ -104,6 +111,9 @@ class GLDemoActivity : Activity(), Pinball3DOverlayView.Callbacks {
                 is GameEvent.BashToyDestroyed -> vibrate(45)
                 is GameEvent.KickbackSaved -> vibrate(28)
                 is GameEvent.PlungerRelease -> vibrate(12)
+                is GameEvent.TableNudge -> vibrate(18)
+                is GameEvent.TiltWarning -> vibrate(48)
+                is GameEvent.TiltTriggered -> vibrate(130)
                 is GameEvent.MultiballStarted -> vibrate(50)
                 is GameEvent.ExtraBallAwarded -> vibrate(60)
                 is GameEvent.BallDrained -> vibrate(40)

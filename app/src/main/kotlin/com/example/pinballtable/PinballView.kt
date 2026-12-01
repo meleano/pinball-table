@@ -181,6 +181,14 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
         engine.setPaused(true)
     }
 
+    fun applySensorNudge(dx: Float, dy: Float, strength: Float) {
+        post {
+            if (running) {
+                engine.nudge(dx, dy, strength)
+            }
+        }
+    }
+
     fun releaseResources() {
         running = false
         removeCallbacks(frameCallback)
@@ -356,6 +364,9 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
                     vibrate(28)
                 }
                 is GameEvent.PlungerRelease -> vibrate(12)
+                is GameEvent.TableNudge -> vibrate(18)
+                is GameEvent.TiltWarning -> vibrate(48)
+                is GameEvent.TiltTriggered -> vibrate(130)
                 is GameEvent.MultiballStarted -> vibrate(50)
                 is GameEvent.ExtraBallAwarded -> vibrate(60)
                 is GameEvent.BallDrained -> vibrate(40)
@@ -430,18 +441,25 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
         // 1. Top arcade HUD
         drawTopHud(canvas)
 
-        // 2. Full vertical 9:16 pinball playfield
+        // 2. Full vertical 9:16 pinball playfield (with physical cabinet jolt on sensor nudge)
         if (boardRect.width() > 0f && boardRect.height() > 0f) {
             canvas.save()
             canvas.clipRect(boardRect)
-            canvas.translate(boardRect.left, boardRect.top)
+            canvas.translate(
+                boardRect.left + engine.nudgeShakeX * scale,
+                boardRect.top + engine.nudgeShakeY * scale
+            )
             canvas.scale(scale, scale)
             drawPlayfield(canvas)
             canvas.restore()
 
+            // Live Plumb-Bob Tilt pendulum indicator in top-left cabinet corner
+            drawPlumbBobGauge(canvas)
+
             // Subtle metallic cabinet border around playfield
-            strokePaint.color = (engine.table.theme.railColor and 0x00FFFFFF) or 0x55000000
-            strokePaint.strokeWidth = 2f
+            strokePaint.color = if (engine.tilted) 0xCCFF1744.toInt()
+            else (engine.table.theme.railColor and 0x00FFFFFF) or 0x55000000
+            strokePaint.strokeWidth = if (engine.tilted) 4f else 2f
             canvas.drawRect(boardRect, strokePaint)
         }
 
@@ -869,7 +887,17 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
             canvas.drawText(ft.text, ft.x, ft.y, textPaint)
         }
 
-        // 16. Center arcade banner
+        // 16. TILT dimmed power-cut scrim + Center arcade banner
+        if (engine.tilted) {
+            val pulse = 0.5f + 0.5f * sin(animPhase * 8f)
+            fillPaint.color = ((68 + (pulse * 42f).toInt()) shl 24) or 0x002B0408
+            canvas.drawRect(0f, 0f, W, H, fillPaint)
+            textPaint.textAlign = Paint.Align.CENTER
+            textPaint.textSize = 54f
+            textPaint.color = ((180 + (pulse * 75f).toInt()) shl 24) or 0x00FF1744
+            canvas.drawText("T I L T", TableCatalog.PLAY_CENTER_X, 495f, textPaint)
+        }
+
         engine.bannerText?.let { msg ->
             val alpha = (min(1f, engine.bannerTimer * 1.5f) * 255).toInt().coerceIn(0, 255)
             fillPaint.color = ((alpha * 0.84f).toInt() shl 24) or 0x000A0D14
@@ -1784,6 +1812,58 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
         textPaint.textSize = (rect.height() * 0.38f).coerceIn(16f, 28f)
         val yOff = (textPaint.descent() + textPaint.ascent()) / 2f
         canvas.drawText(label, rect.centerX(), rect.centerY() - yOff, textPaint)
+    }
+
+    private fun drawPlumbBobGauge(canvas: Canvas) {
+        val dp = resources.displayMetrics.density
+        val r = 17f * dp
+        val cx = boardRect.left + r + 8f * dp
+        val cy = boardRect.top + r + 8f * dp
+        val flash = engine.tiltContactFlash
+        val tilted = engine.tilted
+        val warnings = engine.tiltWarnings
+
+        // Dark recessed housing
+        fillPaint.color = 0xAA0A101E.toInt()
+        canvas.drawCircle(cx, cy, r + 3f * dp, fillPaint)
+
+        // Outer conductive brass tilt contact ring
+        val ringCol = when {
+            tilted -> 0xFFFF1744.toInt()
+            flash > 0.15f -> Color.WHITE
+            warnings >= 2 -> 0xFFFF5252.toInt()
+            warnings == 1 -> 0xFFFFB300.toInt()
+            else -> 0xFF94A3B8.toInt()
+        }
+        strokePaint.color = ringCol
+        strokePaint.strokeWidth = (2.2f + flash * 1.5f) * dp
+        canvas.drawCircle(cx, cy, r, strokePaint)
+
+        // Hanging pendulum rod & brass plumb-bob weight
+        val bx = cx + engine.tiltBobX.coerceIn(-1f, 1f) * (r - 4.5f * dp)
+        val by = cy + engine.tiltBobY.coerceIn(-1f, 1f) * (r - 4.5f * dp)
+        strokePaint.color = 0x99CBD5E1.toInt()
+        strokePaint.strokeWidth = 1.4f * dp
+        canvas.drawLine(cx, cy, bx, by, strokePaint)
+        fillPaint.color = if (tilted) 0xFFFF1744.toInt() else if (warnings > 0) 0xFFFFD54F.toInt() else 0xFF80D8FF.toInt()
+        canvas.drawCircle(bx, by, 4.2f * dp, fillPaint)
+        strokePaint.color = Color.WHITE
+        strokePaint.strokeWidth = 1f * dp
+        canvas.drawCircle(bx, by, 4.2f * dp, strokePaint)
+
+        // Tiny 3-warning indicator pips underneath ring
+        val pipY = cy + r + 6.5f * dp
+        for (i in 0 until PinballEngine.TILT_MAX_WARNINGS) {
+            val px = cx + (i - 1) * 7f * dp
+            val lit = i < warnings || tilted
+            fillPaint.color = when {
+                tilted -> 0xFFFF1744.toInt()
+                lit && warnings >= 2 -> 0xFFFF5252.toInt()
+                lit -> 0xFFFFB300.toInt()
+                else -> 0x55475569
+            }
+            canvas.drawCircle(px, pipY, 2.4f * dp, fillPaint)
+        }
     }
 
     private fun drawOverlay(canvas: Canvas) {

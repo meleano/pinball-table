@@ -36,6 +36,9 @@ class SoundEngine {
     private val spinnerPcm by lazy { synthClick(1100.0, 22, 0.25) }
     private val multiballPcm by lazy { synthChord(listOf(523.25, 659.25, 783.99, 1046.5), 360, 0.60) }
     private val drainPcm by lazy { synthTone(360.0, 130.0, 260, 0.50) }
+    private val nudgePcm by lazy { synthClick(95.0, 65, 0.42) }
+    private val tiltWarnPcm by lazy { synthTone(540.0, 310.0, 145, 0.58) }
+    private val tiltAlarmPcm by lazy { synthChord(listOf(185.0, 220.0, 277.18), 420, 0.68) }
 
     fun playEvent(event: GameEvent) {
         if (!enabled) return
@@ -62,6 +65,9 @@ class SoundEngine {
             is GameEvent.SpinnerTick -> spinnerPcm
             is GameEvent.KickbackSaved -> slingshotPcm
             is GameEvent.PlungerRelease -> plungerPcm
+            is GameEvent.TableNudge -> nudgePcm
+            is GameEvent.TiltWarning -> tiltWarnPcm
+            is GameEvent.TiltTriggered -> tiltAlarmPcm
             is GameEvent.BallDrained -> drainPcm
             is GameEvent.MultiballStarted -> multiballPcm
             is GameEvent.ExtraBallAwarded -> multiballPcm

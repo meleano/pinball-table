@@ -239,6 +239,18 @@ class Pinball3DOverlayView(context: Context, attrs: AttributeSet? = null) : View
         drawHudButton(canvas, btnCamRect, snap.cameraLabel, 0xFF1E293B.toInt(), 0xFFFFD54F.toInt())
         drawHudButton(canvas, btn2DRect, "2D", 0xFF1E293B.toInt(), 0xFF80D8FF.toInt())
 
+        // 1b. TILT power-cut scrim & live Plumb-Bob pendulum indicator
+        if (snap.tilted) {
+            val pulse = 0.5f + 0.5f * sin(System.nanoTime() / 130_000_000.0).toFloat()
+            fillPaint.color = ((64 + (pulse * 40f).toInt()) shl 24) or 0x002B0408
+            canvas.drawRect(0f, hudRect.bottom, width.toFloat(), height.toFloat(), fillPaint)
+            textPaint.textAlign = Paint.Align.CENTER
+            textPaint.textSize = (width * 0.11f).coerceIn(42f, 76f)
+            textPaint.color = ((180 + (pulse * 75f).toInt()) shl 24) or 0x00FF1744
+            canvas.drawText("T I L T", width * 0.5f, height * 0.48f, textPaint)
+        }
+        drawPlumbBobGauge3D(canvas, snap, dp)
+
         // 2. Arcade center banner
         snap.bannerText?.let { msg ->
             if (snap.bannerTimer > 0f) {
@@ -310,6 +322,52 @@ class Pinball3DOverlayView(context: Context, attrs: AttributeSet? = null) : View
             drawHudButton(canvas, overlayPrimaryBtn, primaryText, snap.accentPrimary, Color.BLACK)
             drawHudButton(canvas, overlaySecondaryBtn, "CAMBIAR MESA", 0xFF1E293B.toInt(), Color.WHITE)
             drawHudButton(canvas, overlayTertiaryBtn, "VOLVER A MODO 2D", 0xFF1E293B.toInt(), 0xFF80D8FF.toInt())
+        }
+    }
+
+    private fun drawPlumbBobGauge3D(canvas: Canvas, snap: Pinball3DRenderer.HudSnapshot, dp: Float) {
+        val r = 17f * dp
+        val cx = r + 10f * dp
+        val cy = hudRect.bottom + r + 10f * dp
+        val flash = snap.tiltContactFlash
+        val tilted = snap.tilted
+        val warnings = snap.tiltWarnings
+
+        fillPaint.color = 0xAA0A101E.toInt()
+        canvas.drawCircle(cx, cy, r + 3f * dp, fillPaint)
+
+        strokePaint.color = when {
+            tilted -> 0xFFFF1744.toInt()
+            flash > 0.15f -> Color.WHITE
+            warnings >= 2 -> 0xFFFF5252.toInt()
+            warnings == 1 -> 0xFFFFB300.toInt()
+            else -> 0xFF94A3B8.toInt()
+        }
+        strokePaint.strokeWidth = (2.2f + flash * 1.5f) * dp
+        canvas.drawCircle(cx, cy, r, strokePaint)
+
+        val bx = cx + snap.tiltBobX.coerceIn(-1f, 1f) * (r - 4.5f * dp)
+        val by = cy + snap.tiltBobY.coerceIn(-1f, 1f) * (r - 4.5f * dp)
+        strokePaint.color = 0x99CBD5E1.toInt()
+        strokePaint.strokeWidth = 1.4f * dp
+        canvas.drawLine(cx, cy, bx, by, strokePaint)
+        fillPaint.color = if (tilted) 0xFFFF1744.toInt() else if (warnings > 0) 0xFFFFD54F.toInt() else 0xFF80D8FF.toInt()
+        canvas.drawCircle(bx, by, 4.2f * dp, fillPaint)
+        strokePaint.color = Color.WHITE
+        strokePaint.strokeWidth = 1f * dp
+        canvas.drawCircle(bx, by, 4.2f * dp, strokePaint)
+
+        val pipY = cy + r + 6.5f * dp
+        for (i in 0 until PinballEngine.TILT_MAX_WARNINGS) {
+            val px = cx + (i - 1) * 7f * dp
+            val lit = i < warnings || tilted
+            fillPaint.color = when {
+                tilted -> 0xFFFF1744.toInt()
+                lit && warnings >= 2 -> 0xFFFF5252.toInt()
+                lit -> 0xFFFFB300.toInt()
+                else -> 0x55475569
+            }
+            canvas.drawCircle(px, pipY, 2.4f * dp, fillPaint)
         }
     }
 
