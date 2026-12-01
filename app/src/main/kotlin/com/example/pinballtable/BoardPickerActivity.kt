@@ -45,7 +45,7 @@ class BoardPickerActivity : Activity() {
         for (table in TableCatalog.tables) {
             val card = inflater.inflate(R.layout.item_board, container, false)
             card.findViewById<TablePreviewView>(R.id.board_preview).table = table
-            card.findViewById<TextView>(R.id.board_name).text = table.name
+            card.findViewById<TextView>(R.id.board_name).text = "${table.name}  [${table.typology}]"
             card.findViewById<TextView>(R.id.board_inspiration).text = "${table.inspiration}  •  Récord: ${String.format("%,d", store.getHighScore(table.id))}"
             card.findViewById<TextView>(R.id.board_desc).text = table.description
 

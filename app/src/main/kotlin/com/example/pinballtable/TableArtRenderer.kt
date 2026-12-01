@@ -81,6 +81,10 @@ object TableArtRenderer {
                 "kraken_pirate" -> drawKrakenPirateArt(c, fill, stroke, t)
                 "slot_shots_vegas" -> drawSlotShotsVegasArt(c, fill, stroke, t)
                 "haunted_tomb" -> drawHauntedTombArt(c, fill, stroke, t)
+                "zac_robot" -> drawZacRobotArt(c, fill, stroke, t)
+                "zac_time_machine" -> drawZacTimeMachineArt(c, fill, stroke, t)
+                "zac_circus_em" -> drawZacCircusEMArt(c, fill, stroke, t)
+                "zac_magic_castle" -> drawZacMagicCastleArt(c, fill, stroke, t)
             }
         }
 
@@ -546,6 +550,101 @@ object TableArtRenderer {
             y += 42f
         }
         drawPlayfieldTitle(c, "TUMBA EMBRUJADA", cx, 706f, 0xCC76FF03.toInt())
+    }
+
+    // -------------------------------------------------------------------------
+    // 11. ROBOT GUARDIÁN (Industrial blueprint grid, targeting reticles, cyber core)
+    // -------------------------------------------------------------------------
+    private fun drawZacRobotArt(c: Canvas, fill: Paint, stroke: Paint, t: TableTheme) {
+        val cx = TableCatalog.PLAY_CENTER_X
+        stroke.color = 0x1A00E5FF
+        stroke.strokeWidth = 1.2f
+        var x = 42f
+        while (x < 470f) { c.drawLine(x, 60f, x, 850f, stroke); x += 48f }
+        var y = 80f
+        while (y < 840f) { c.drawLine(24f, y, 480f, y, stroke); y += 48f }
+
+        // Large robotic HUD radar rings
+        stroke.color = 0x44FF6D00
+        stroke.strokeWidth = 3f
+        c.drawCircle(cx, 440f, 145f, stroke)
+        stroke.color = 0x3800E5FF
+        stroke.strokeWidth = 2f
+        c.drawCircle(cx, 440f, 95f, stroke)
+        c.drawLine(cx - 165f, 440f, cx + 165f, 440f, stroke)
+        drawPlayfieldTitle(c, "ROBOT GUARDIÁN", cx, 696f, 0xCC00E5FF.toInt())
+    }
+
+    // -------------------------------------------------------------------------
+    // 12. MÁQUINA DEL TIEMPO (Clockwork gears, Roman dial, chrono vortex)
+    // -------------------------------------------------------------------------
+    private fun drawZacTimeMachineArt(c: Canvas, fill: Paint, stroke: Paint, t: TableTheme) {
+        val cx = TableCatalog.PLAY_CENTER_X
+        fill.shader = RadialGradient(cx, 488f, 180f, intArrayOf(0x4440C4FF, 0x22FFD54F, 0x00000000), floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP)
+        c.drawCircle(cx, 488f, 180f, fill)
+        fill.shader = null
+
+        // Giant clockwork dial behind center playfield
+        stroke.color = 0x55FFD54F
+        stroke.strokeWidth = 3f
+        c.drawCircle(cx, 488f, 138f, stroke)
+        stroke.color = 0x4440C4FF
+        stroke.strokeWidth = 2f
+        for (i in 0 until 12) {
+            val a = (i * 30.0) * PI / 180.0
+            c.drawLine(cx + (cos(a) * 116f).toFloat(), 488f + (sin(a) * 116f).toFloat(),
+                cx + (cos(a) * 138f).toFloat(), 488f + (sin(a) * 138f).toFloat(), stroke)
+        }
+        drawPlayfieldTitle(c, "TIME MACHINE", cx, 710f, 0xCCFFD54F.toInt())
+    }
+
+    // -------------------------------------------------------------------------
+    // 13. CIRCO RETRO EM (1970s big-top tent stripes, starburst carnival rings)
+    // -------------------------------------------------------------------------
+    private fun drawZacCircusEMArt(c: Canvas, fill: Paint, stroke: Paint, t: TableTheme) {
+        val cx = TableCatalog.PLAY_CENTER_X
+        // Alternating warm vintage carnival sunburst wedges
+        for (i in 0 until 16) {
+            fill.color = if (i % 2 == 0) 0x1AFF5252 else 0x16FFD54F
+            val a1 = (i * 22.5) * PI / 180.0
+            val a2 = ((i + 1) * 22.5) * PI / 180.0
+            val p = Path().apply {
+                moveTo(cx, 350f)
+                lineTo(cx + (cos(a1) * 340f).toFloat(), 350f + (sin(a1) * 340f).toFloat())
+                lineTo(cx + (cos(a2) * 340f).toFloat(), 350f + (sin(a2) * 340f).toFloat())
+                close()
+            }
+            c.drawPath(p, fill)
+        }
+        stroke.color = 0x66FFD54F
+        stroke.strokeWidth = 3f
+        c.drawCircle(cx, 350f, 155f, stroke)
+        stroke.color = 0x55FF5252
+        stroke.strokeWidth = 2f
+        c.drawCircle(cx, 350f, 108f, stroke)
+        drawPlayfieldTitle(c, "CIRCO RETRO EM", cx, 745f, 0xCCFFD54F.toInt())
+    }
+
+    // -------------------------------------------------------------------------
+    // 14. CASTILLO MÁGICO (Arcane runes, castle battlements, emerald aura)
+    // -------------------------------------------------------------------------
+    private fun drawZacMagicCastleArt(c: Canvas, fill: Paint, stroke: Paint, t: TableTheme) {
+        val cx = TableCatalog.PLAY_CENTER_X
+        fill.shader = RadialGradient(cx, 440f, 185f, intArrayOf(0x44B388FF, 0x2269F0AE, 0x00000000), floatArrayOf(0f, 0.58f, 1f), Shader.TileMode.CLAMP)
+        c.drawCircle(cx, 440f, 185f, fill)
+        fill.shader = null
+
+        // Arcane star pentacle / rune circle
+        stroke.color = 0x5569F0AE
+        stroke.strokeWidth = 2.5f
+        c.drawCircle(cx, 575f, 94f, stroke)
+        for (i in 0 until 6) {
+            val a1 = (i * 60.0) * PI / 180.0
+            val a2 = ((i + 2) * 60.0) * PI / 180.0
+            c.drawLine(cx + (cos(a1) * 90f).toFloat(), 575f + (sin(a1) * 90f).toFloat(),
+                cx + (cos(a2) * 90f).toFloat(), 575f + (sin(a2) * 90f).toFloat(), stroke)
+        }
+        drawPlayfieldTitle(c, "CASTILLO MÁGICO", cx, 706f, 0xCC69F0AE.toInt())
     }
 
     // -------------------------------------------------------------------------

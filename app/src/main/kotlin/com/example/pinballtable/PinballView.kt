@@ -335,6 +335,11 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
                     addPopup(ev.x, ev.y - 16f, tag, if (ev.rearmedKickback) 0xFF00E676.toInt() else engine.table.theme.accentPrimary)
                     vibrate(14)
                 }
+                is GameEvent.MovingTargetHit -> {
+                    spawnSparks(ev.x, ev.y, engine.table.theme.accentPrimary, 14)
+                    addPopup(ev.x, ev.y - 18f, "${ev.label} +${ev.points}", Color.YELLOW)
+                    vibrate(18)
+                }
                 is GameEvent.BashToyHit -> {
                     spawnSparks(ev.x, ev.y, engine.table.theme.accentPrimary, 14)
                     addPopup(ev.x, ev.y - 22f, "${ev.hits}/${ev.maxHits} +${ev.points}", engine.table.theme.accentPrimary)
@@ -564,8 +569,10 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
             }
         }
 
-        // 2b. Inclined Planes (Slope Zones), Magnets, Sinkholes, VUKs, Captive Balls, Standup Targets & Sculpted Islands
+        // 2b. Inclined Planes, Upper Decks, Spinning Discs, Magnets, Sinkholes, VUKs, Captive Balls, Standups, Islands, Moving Targets & Bash Toy
         drawSlopeZones(canvas)
+        drawUpperDecks(canvas)
+        drawSpinningDiscs(canvas)
         drawMagnet(canvas)
         drawSinkholes(canvas)
         drawVuks(canvas)
@@ -573,6 +580,7 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
         drawStandupTargets(canvas)
         drawCaptiveBalls(canvas)
         drawBashToy(canvas)
+        drawMovingTargets(canvas)
 
         // 3. One-way gate wire at top of shooter lane
         strokePaint.strokeCap = Paint.Cap.ROUND
@@ -798,12 +806,17 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
         drawPlunger(canvas, t)
         drawRubberPosts(canvas)
 
-        // 13. Realistic 3D Tapered Bat Flippers (per-table geometry + optional upper mini-flipper)
+        // 13. Realistic 3D Tapered Bat Flippers (per-table geometry + single/dual/quad upper flippers)
         drawTaperedFlipper(canvas, engine.table.leftFlipperX, engine.table.leftFlipperY, engine.table.flipperLen, engine.leftFlipperAngle, engine.leftFlipperPressed, t)
         drawTaperedFlipper(canvas, engine.table.rightFlipperX, engine.table.rightFlipperY, engine.table.flipperLen, engine.rightFlipperAngle, engine.rightFlipperPressed, t)
-        engine.table.upperFlipper?.let { uf ->
+        val uFlippers = engine.table.allUpperFlippers
+        for (i in uFlippers.indices) {
+            val uf = uFlippers[i]
             val pressed = if (uf.isRightSide) engine.rightFlipperPressed else engine.leftFlipperPressed
-            drawTaperedFlipper(canvas, uf.pivot.x, uf.pivot.y, uf.length, engine.upperFlipperAngle, pressed, t)
+            val angle = engine.upperFlipperAngles.getOrElse(i) {
+                if (uf.isRightSide) PinballEngine.RIGHT_REST_ANGLE else PinballEngine.LEFT_REST_ANGLE
+            }
+            drawTaperedFlipper(canvas, uf.pivot.x, uf.pivot.y, uf.length, angle, pressed, t)
         }
 
         // 13b. Elevated 3D Wireform Ramps
@@ -942,6 +955,184 @@ class PinballView(context: Context, attrs: AttributeSet? = null) : View(context,
             strokePaint.color = 0x99CFD8DC.toInt()
             strokePaint.strokeWidth = 2.4f
             canvas.drawRoundRect(rect, 9f, 9f, strokePaint)
+        }
+    }
+
+    private fun drawUpperDecks(canvas: Canvas) {
+        for (deck in engine.table.upperDecks) {
+            val left = deck.x - deck.width * 0.5f
+            val top = deck.y - deck.height * 0.5f
+            val right = deck.x + deck.width * 0.5f
+            val bottom = deck.y + deck.height * 0.5f
+            val liftX = deck.elevation * 14f
+            val liftY = deck.elevation * 18f
+
+            // 1. Projected playfield shadow underneath elevated 2nd-floor balcony
+            val shadowRect = RectF(left + liftX, top + liftY, right + liftX, bottom + liftY)
+            fillPaint.color = 0x55000000
+            canvas.drawRoundRect(shadowRect, 14f, 14f, fillPaint)
+
+            // 2. Corner chrome support pillars connecting lower deck to balcony corners
+            val corners = listOf(
+                Vec2(left + 10f, top + 10f),
+                Vec2(right - 10f, top + 10f),
+                Vec2(left + 10f, bottom - 10f),
+                Vec2(right - 10f, bottom - 10f)
+            )
+            for (c in corners) {
+                val footX = c.x + liftX * 0.72f
+                val footY = c.y + liftY * 0.72f
+                fillPaint.color = 0x88334155.toInt()
+                canvas.drawCircle(footX, footY, 5.5f, fillPaint)
+                strokePaint.color = 0xCC94A3B8.toInt()
+                strokePaint.strokeWidth = 3.8f
+                canvas.drawLine(footX, footY, c.x, c.y, strokePaint)
+                fillPaint.color = 0xFFE2E8F0.toInt()
+                canvas.drawCircle(c.x, c.y, 4.5f, fillPaint)
+            }
+
+            // 3. Translucent tinted plexiglass balcony slab with metallic rim & diagonal glass sheen
+            val deckRect = RectF(left, top, right, bottom)
+            fillPaint.shader = LinearGradient(
+                left, top, right, bottom,
+                intArrayOf(
+                    (lighten(deck.color) and 0x00FFFFFF) or 0x46000000,
+                    (deck.color and 0x00FFFFFF) or 0x26000000,
+                    (darken(deck.color) and 0x00FFFFFF) or 0x42000000
+                ),
+                floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
+            )
+            canvas.drawRoundRect(deckRect, 14f, 14f, fillPaint)
+            fillPaint.shader = null
+
+            // Subtle architectural floor grid inside upper deck
+            canvas.save()
+            canvas.clipRect(deckRect)
+            strokePaint.color = (deck.color and 0x00FFFFFF) or 0x28000000
+            strokePaint.strokeWidth = 1.2f
+            var gx = left + 20f
+            while (gx < right) {
+                canvas.drawLine(gx, top, gx, bottom, strokePaint)
+                gx += 22f
+            }
+            var gy = top + 20f
+            while (gy < bottom) {
+                canvas.drawLine(left, gy, right, gy, strokePaint)
+                gy += 22f
+            }
+            canvas.restore()
+
+            // Outer glowing acrylic rail border
+            strokePaint.color = (deck.color and 0x00FFFFFF) or 0xDD000000.toInt()
+            strokePaint.strokeWidth = 3.2f
+            canvas.drawRoundRect(deckRect, 14f, 14f, strokePaint)
+            strokePaint.color = 0x99FFFFFF.toInt()
+            strokePaint.strokeWidth = 1.2f
+            canvas.drawRoundRect(RectF(left + 3f, top + 3f, right - 3f, bottom - 3f), 11f, 11f, strokePaint)
+
+            // Deck label badge along top edge
+            textPaint.textAlign = Paint.Align.CENTER
+            textPaint.textSize = 10.5f
+            textPaint.color = (lighten(deck.color) and 0x00FFFFFF) or 0xEE000000.toInt()
+            canvas.drawText(deck.label, deck.x, top + 16f, textPaint)
+        }
+    }
+
+    private fun drawSpinningDiscs(canvas: Canvas) {
+        for (d in engine.table.spinningDiscs) {
+            val angleRad = engine.discAngles[d.id] ?: 0f
+            val angleDeg = (angleRad * 180.0 / PI).toFloat()
+
+            // Recessed chrome outer bezel ring
+            fillPaint.color = 0x66000000
+            canvas.drawCircle(d.x, d.y, d.radius + 4f, fillPaint)
+            fillPaint.shader = RadialGradient(
+                d.x, d.y, d.radius,
+                intArrayOf(darken(d.color), (d.color and 0x00FFFFFF) or 0xCC000000.toInt(), 0xFF101824.toInt()),
+                floatArrayOf(0f, 0.72f, 1f), Shader.TileMode.CLAMP
+            )
+            canvas.drawCircle(d.x, d.y, d.radius, fillPaint)
+            fillPaint.shader = null
+
+            // Rotating radial arcade turntable wedges & directional chevrons
+            canvas.save()
+            canvas.translate(d.x, d.y)
+            canvas.rotate(angleDeg)
+            val oval = RectF(-d.radius + 3f, -d.radius + 3f, d.radius - 3f, d.radius - 3f)
+            fillPaint.color = (lighten(d.color) and 0x00FFFFFF) or 0x99000000.toInt()
+            for (k in 0 until 4) {
+                canvas.drawArc(oval, k * 90f, 36f, true, fillPaint)
+            }
+            strokePaint.color = 0xAAFFFFFF.toInt()
+            strokePaint.strokeWidth = 2.2f
+            for (k in 0 until 4) {
+                val a = k * PI * 0.5
+                canvas.drawLine(0f, 0f, (cos(a) * (d.radius - 3f)).toFloat(), (sin(a) * (d.radius - 3f)).toFloat(), strokePaint)
+            }
+            canvas.restore()
+
+            // Outer metallic collar & central brushed steel spindle hub
+            strokePaint.color = Color.WHITE
+            strokePaint.strokeWidth = 2.6f
+            canvas.drawCircle(d.x, d.y, d.radius, strokePaint)
+            strokePaint.color = d.color
+            strokePaint.strokeWidth = 2f
+            canvas.drawCircle(d.x, d.y, d.radius + 3f, strokePaint)
+
+            fillPaint.shader = RadialGradient(
+                d.x - 3f, d.y - 3f, 12f,
+                intArrayOf(Color.WHITE, 0xFF94A3B8.toInt(), 0xFF1E293B.toInt()),
+                floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
+            )
+            canvas.drawCircle(d.x, d.y, 10f, fillPaint)
+            fillPaint.shader = null
+        }
+    }
+
+    private fun drawMovingTargets(canvas: Canvas) {
+        for (mt in engine.movingTargetStates) {
+            val def = mt.def
+            val flash = mt.flash
+
+            // 1. Recessed steel mechanical slide rail track from pointA to pointB
+            strokePaint.strokeCap = Paint.Cap.ROUND
+            strokePaint.color = 0xAA020408.toInt()
+            strokePaint.strokeWidth = 10f
+            canvas.drawLine(def.pointA.x, def.pointA.y, def.pointB.x, def.pointB.y, strokePaint)
+            strokePaint.color = 0xFF64748B.toInt()
+            strokePaint.strokeWidth = 4f
+            canvas.drawLine(def.pointA.x, def.pointA.y, def.pointB.x, def.pointB.y, strokePaint)
+            strokePaint.color = (def.color and 0x00FFFFFF) or 0x88000000.toInt()
+            strokePaint.strokeWidth = 1.6f
+            canvas.drawLine(def.pointA.x, def.pointA.y, def.pointB.x, def.pointB.y, strokePaint)
+
+            // End-stop metallic bumper bolts
+            fillPaint.color = 0xFFCBD5E1.toInt()
+            canvas.drawCircle(def.pointA.x, def.pointA.y, 4.5f, fillPaint)
+            canvas.drawCircle(def.pointB.x, def.pointB.y, 4.5f, fillPaint)
+
+            // 2. Patrolling armored target block at live (mt.x, mt.y)
+            val rect = RectF(mt.x - def.width * 0.5f, mt.y - def.height * 0.5f, mt.x + def.width * 0.5f, mt.y + def.height * 0.5f)
+            fillPaint.color = 0x77000000
+            canvas.drawRoundRect(RectF(rect.left + 3f, rect.top + 5f, rect.right + 3f, rect.bottom + 5f), 6f, 6f, fillPaint)
+
+            fillPaint.shader = LinearGradient(
+                rect.left, rect.top, rect.left, rect.bottom,
+                if (flash > 0.2f) Color.WHITE else lighten(def.color),
+                if (flash > 0.2f) Color.YELLOW else darken(def.color),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawRoundRect(rect, 6f, 6f, fillPaint)
+            fillPaint.shader = null
+
+            strokePaint.color = if (flash > 0.2f) Color.YELLOW else Color.WHITE
+            strokePaint.strokeWidth = 2.2f
+            canvas.drawRoundRect(rect, 6f, 6f, strokePaint)
+
+            textPaint.textAlign = Paint.Align.CENTER
+            textPaint.textSize = 8.5f
+            textPaint.color = if (flash > 0.2f) Color.BLACK else Color.WHITE
+            canvas.drawText(def.label, mt.x, mt.y + 3f, textPaint)
         }
     }
 

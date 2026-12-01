@@ -64,6 +64,9 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
         var vukHoldTimer: Float = 0f,
         var heldVukId: String? = null,
         var vukCooldown: Float = 0f,
+        /** Active inward deflection guide after an outlane Kickback fires so the ball arcs into center playfield. */
+        var kickbackDeflectDir: Float = 0f,
+        var kickbackDeflectTimer: Float = 0f,
         var activeRampId: String? = null,
         var rampArcDist: Float = 0f,
         var rampCooldown: Float = 0f,
@@ -90,6 +93,16 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
         val y: Float get() = def.restPos.y + axis.y * s
     }
 
+    data class MovingTargetState(
+        val def: MovingTargetDef,
+        var t: Float = 0.5f,
+        var dir: Float = 1f,
+        var flash: Float = 0f
+    ) {
+        val x: Float get() = def.pointA.x + (def.pointB.x - def.pointA.x) * t
+        val y: Float get() = def.pointA.y + (def.pointB.y - def.pointA.y) * t
+    }
+
     enum class Phase { READY, PLAYING, PAUSED, GAMEOVER }
 
     val balls = mutableListOf<Ball>()
@@ -110,6 +123,10 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
         private set
 
     val captiveStates = mutableListOf<CaptiveBallState>()
+    val movingTargetStates = mutableListOf<MovingTargetState>()
+    val discAngles = mutableMapOf<String, Float>()
+    val upperFlipperAngles = mutableListOf<Float>()
+    private val upperFlipperOmegas = mutableListOf<Float>()
     val vukFlash = mutableMapOf<String, Float>()
     val standupFlash = mutableMapOf<String, Float>()
 
@@ -197,6 +214,12 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
         leftFlipperOmega = 0f
         rightFlipperOmega = 0f
         upperFlipperOmega = 0f
+        upperFlipperAngles.clear()
+        upperFlipperOmegas.clear()
+        for (uf in table.allUpperFlippers) {
+            upperFlipperAngles.add(if (uf.isRightSide) RIGHT_REST_ANGLE else LEFT_REST_ANGLE)
+            upperFlipperOmegas.add(0f)
+        }
         bannerText = null
         bannerTimer = 0f
 
@@ -224,6 +247,12 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
             val len = diff.len().coerceAtLeast(18f)
             captiveStates.add(CaptiveBallState(cb, diff.normalized(), len))
         }
+        movingTargetStates.clear()
+        for ((idx, mt) in table.movingTargets.withIndex()) {
+            movingTargetStates.add(MovingTargetState(mt, t = if (idx % 2 == 0) 0.25f else 0.75f, dir = if (idx % 2 == 0) 1f else -1f))
+        }
+        discAngles.clear()
+        for (d in table.spinningDiscs) discAngles[d.id] = 0f
         table.rollovers.forEach { rolloverLit[it.id] = false }
         table.dropTargets.forEach { targetDropped[it.id] = false }
         table.spinners.forEach {
@@ -318,6 +347,7 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
         for (stepIdx in 0 until SUBSTEPS) {
             updateFlippers(subDt)
             updateCaptiveBallsSubstep(subDt)
+            updateMovingTargetsSubstep(subDt)
             updateBallsSubstep(subDt)
             resolveBallToBallCollisions()
         }
@@ -369,6 +399,12 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
         for (cb in captiveStates) {
             if (cb.targetFlash > 0f) cb.targetFlash = (cb.targetFlash - dt * 4.5f).coerceAtLeast(0f)
             if (cb.targetCooldown > 0f) cb.targetCooldown = (cb.targetCooldown - dt).coerceAtLeast(0f)
+        }
+        for (mt in movingTargetStates) {
+            if (mt.flash > 0f) mt.flash = (mt.flash - dt * 4.5f).coerceAtLeast(0f)
+        }
+        for (d in table.spinningDiscs) {
+            discAngles[d.id] = ((discAngles[d.id] ?: 0f) + d.angularSpeed * dt) % (2.0 * PI).toFloat()
         }
         val cIter = solenoidCooldowns.entries.iterator()
         while (cIter.hasNext()) {
@@ -429,16 +465,22 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
         rightFlipperAngle = rNext
         rightFlipperOmega = rOm
 
-        table.upperFlipper?.let { uf ->
+        val ufs = table.allUpperFlippers
+        for (i in ufs.indices) {
+            val uf = ufs[i]
             val pressed = if (uf.isRightSide) rightFlipperPressed else leftFlipperPressed
             val target = if (uf.isRightSide) {
                 if (pressed) RIGHT_ACTIVE_ANGLE else RIGHT_REST_ANGLE
             } else {
                 if (pressed) LEFT_ACTIVE_ANGLE else LEFT_REST_ANGLE
             }
-            val (uNext, uOm) = stepAngle(upperFlipperAngle, target, FLIPPER_UP_SPEED * 1.05f, FLIPPER_DOWN_SPEED, pressed, dt)
-            upperFlipperAngle = uNext
-            upperFlipperOmega = uOm
+            val (uNext, uOm) = stepAngle(upperFlipperAngles[i], target, FLIPPER_UP_SPEED * 1.05f, FLIPPER_DOWN_SPEED, pressed, dt)
+            upperFlipperAngles[i] = uNext
+            upperFlipperOmegas[i] = uOm
+            if (i == 0) {
+                upperFlipperAngle = uNext
+                upperFlipperOmega = uOm
+            }
         }
     }
 
@@ -634,8 +676,24 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
             }
             table.bashToy?.let { bt -> collideBallWithBashToy(ball, bt) }
             table.magnet?.let { mag -> applyMagnetForce(ball, mag, dt) }
+            for (disc in table.spinningDiscs) applySpinningDiscForce(ball, disc, dt)
+            for (mt in movingTargetStates) collideBallWithMovingTarget(ball, mt)
 
-            // 5. Flippers (per-table main left/right geometry + optional upper mini-flipper)
+            // Smooth inward kickback exit guide: once a saved ball clears the top of the outlane
+            // divider (y < 640) inside the outlane mouth, curve it cleanly ~35° inward into the
+            // center playfield (clearing any low side drop targets and NEVER falling back into the same outlane!).
+            if (ball.kickbackDeflectTimer > 0f) {
+                ball.kickbackDeflectTimer = (ball.kickbackDeflectTimer - dt).coerceAtLeast(0f)
+                val inOutlaneExit = if (ball.kickbackDeflectDir > 0f) ball.x < 68f else ball.x > 436f
+                if (inOutlaneExit && ball.y < 636f && ball.y > 580f && ball.vy < 0f) {
+                    ball.vx = ball.kickbackDeflectDir * 820f
+                    ball.vy = -760f
+                    ball.kickbackDeflectTimer = 0f
+                    ball.kickbackDeflectDir = 0f
+                }
+            }
+
+            // 5. Flippers (per-table main left/right geometry + ALL upper/mid mini-flippers for 3- or 4-flipper layouts!)
             collideBallWithFlipper(
                 ball, Vec2(table.leftFlipperX, table.leftFlipperY),
                 table.flipperLen, leftFlipperAngle, leftFlipperOmega
@@ -644,8 +702,10 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
                 ball, Vec2(table.rightFlipperX, table.rightFlipperY),
                 table.flipperLen, rightFlipperAngle, rightFlipperOmega
             )
-            table.upperFlipper?.let { uf ->
-                collideBallWithFlipper(ball, uf.pivot, uf.length, upperFlipperAngle, upperFlipperOmega)
+            val ufs = table.allUpperFlippers
+            for (i in ufs.indices) {
+                val uf = ufs[i]
+                collideBallWithFlipper(ball, uf.pivot, uf.length, upperFlipperAngles[i], upperFlipperOmegas[i])
             }
 
             // 6. Active mechanical playfield elements
@@ -673,14 +733,21 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
             for (saucer in table.saucers) checkSaucer(ball, saucer)
             for (spinner in table.spinners) checkSpinner(ball, spinner)
 
-            // 7. Kickback saver in left outlane (launches cleanly up-and-right back into the upper playfield!)
+            // 7. Kickback saver in outlane:
+            //    Fires cleanly straight up the outlane chute (vx = 0 so it never ricochets off the divider!)
+            //    and arms kickbackDeflectDir so the instant it clears the divider top (y < 645), it curves
+            //    decisively into the central playfield instead of dropping straight back into the same outlane!
             table.kickback?.let { kb ->
                 if (kickbackArmed) {
                     val dx = ball.x - kb.x
                     val dy = ball.y - kb.y
                     if (dx * dx + dy * dy < (kb.radius + BALL_RADIUS) * (kb.radius + BALL_RADIUS) && ball.vy > 0f) {
-                        ball.vy = -max(kb.kickSpeed, 1080f)
-                        ball.vx = if (kb.x < TableCatalog.PLAY_CENTER_X) 210f else -210f
+                        val safeX = if (kb.x < TableCatalog.PLAY_CENTER_X) 32f else 472f
+                        ball.x = (ball.x + safeX) * 0.5f
+                        ball.vy = -max(kb.kickSpeed, 1440f)
+                        ball.vx = 0f
+                        ball.kickbackDeflectDir = if (kb.x < TableCatalog.PLAY_CENTER_X) 1f else -1f
+                        ball.kickbackDeflectTimer = 0.45f
                         kickbackArmed = false
                         kickbackFlash = 1f
                         showBanner("¡KICKBACK SALVADO!")
@@ -815,6 +882,77 @@ class PinballEngine(var table: TableDefinition = TableCatalog.tables.first()) {
         val ty = nx
         ball.vx += (tx * mag.swirlStrength + nx * 180f) * factor * dt
         ball.vy += (ty * mag.swirlStrength + ny * 180f) * factor * dt
+    }
+
+    private fun applySpinningDiscForce(ball: Ball, disc: SpinningDiscDef, dt: Float) {
+        if (ball.inPlungerLane) return
+        val rx = ball.x - disc.x
+        val ry = ball.y - disc.y
+        val distSq = rx * rx + ry * ry
+        if (distSq > disc.radius * disc.radius || distSq < 4f) return
+        val dist = sqrt(distSq)
+        val radialFrac = (dist / disc.radius).coerceIn(0.25f, 1f)
+        val spinSign = if (disc.angularSpeed >= 0f) 1f else -1f
+        // Tangential direction of clockwise/CCW disc rotation + slight outward centrifugal throw
+        val tx = (-ry / dist) * spinSign
+        val ty = (rx / dist) * spinSign
+        val nx = rx / dist
+        val ny = ry / dist
+        ball.vx += (tx * disc.flingStrength + nx * 240f) * radialFrac * dt
+        ball.vy += (ty * disc.flingStrength + ny * 240f) * radialFrac * dt
+    }
+
+    private fun updateMovingTargetsSubstep(dt: Float) {
+        for (mt in movingTargetStates) {
+            val trackLen = (mt.def.pointB - mt.def.pointA).len().coerceAtLeast(10f)
+            mt.t += (mt.def.speed / trackLen) * mt.dir * dt
+            if (mt.t >= 1f) {
+                mt.t = 1f
+                mt.dir = -1f
+            } else if (mt.t <= 0f) {
+                mt.t = 0f
+                mt.dir = 1f
+            }
+        }
+    }
+
+    private fun collideBallWithMovingTarget(ball: Ball, mt: MovingTargetState) {
+        val halfW = mt.def.width * 0.5f
+        val halfH = mt.def.height * 0.5f
+        val mtx = mt.x
+        val mty = mt.y
+        val cx = ball.x.coerceIn(mtx - halfW, mtx + halfW)
+        val cy = ball.y.coerceIn(mty - halfH, mty + halfH)
+        val dx = ball.x - cx
+        val dy = ball.y - cy
+        val distSq = dx * dx + dy * dy
+        if (distSq >= BALL_RADIUS * BALL_RADIUS || distSq < 1e-8f) return
+
+        val dist = sqrt(distSq)
+        val nx = dx / dist
+        val ny = dy / dist
+        ball.x = cx + nx * (BALL_RADIUS + 1.0f)
+        ball.y = cy + ny * (BALL_RADIUS + 1.0f)
+
+        val trackDir = (mt.def.pointB - mt.def.pointA).normalized()
+        val targetVx = trackDir.x * mt.def.speed * mt.dir
+        val targetVy = trackDir.y * mt.def.speed * mt.dir
+        val relVn = (ball.vx - targetVx) * nx + (ball.vy - targetVy) * ny
+        if (relVn < 0f) {
+            val e = effectiveRestitution(SurfaceMaterial.RUBBER_BAND.restitution, -relVn)
+            val imp = -(1f + e) * relVn
+            ball.vx += nx * imp + targetVx * 0.35f
+            ball.vy += ny * imp + targetVy * 0.35f
+
+            val cdKey = "mt_${mt.def.id}"
+            if ((solenoidCooldowns[cdKey] ?: 0f) <= 0f && relVn < -45f) {
+                solenoidCooldowns[cdKey] = 0.24f
+                mt.flash = 1f
+                val pts = addScore(mt.def.points)
+                showBanner("¡${mt.def.label}! +$pts")
+                pendingEvents.add(GameEvent.MovingTargetHit(mt.def.id, mt.def.label, mtx, mty, pts))
+            }
+        }
     }
 
     private fun collideBallWithPost(ball: Ball, post: RubberPostDef) {

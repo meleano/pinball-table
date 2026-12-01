@@ -37,7 +37,11 @@ object TableCatalog {
             buildDraculaCastle(),
             buildKrakenPirate(),
             buildSlotShotsVegas(),
-            buildHauntedTomb()
+            buildHauntedTomb(),
+            buildZacRobot(),
+            buildZacTimeMachine(),
+            buildZacCircusEM(),
+            buildZacMagicCastle()
         )
     }
 
@@ -305,8 +309,9 @@ object TableCatalog {
                 walls.add(WallSegment(Vec2(42f, 345f), Vec2(18f, 395f), SurfaceMaterial.RUBBER_BAND))
             }
             1 -> {
-                walls.add(WallSegment(Vec2(18f, 595f), Vec2(40f, 628f), SurfaceMaterial.RUBBER_BAND))
-                walls.add(WallSegment(Vec2(40f, 628f), Vec2(18f, 654f), SurfaceMaterial.RUBBER_BAND))
+                // Mid-left rebound cushion placed well above the outlane mouth so Kickback exits cleanly!
+                walls.add(WallSegment(Vec2(18f, 355f), Vec2(40f, 386f), SurfaceMaterial.RUBBER_BAND))
+                walls.add(WallSegment(Vec2(40f, 386f), Vec2(18f, 418f), SurfaceMaterial.RUBBER_BAND))
             }
             2 -> {
                 walls.add(WallSegment(Vec2(486f, 595f), Vec2(464f, 628f), SurfaceMaterial.RUBBER_BAND))
@@ -320,8 +325,8 @@ object TableCatalog {
 
     private fun buildLowerPosts(lower: LowerDeckConfig, accentColor: Int): List<RubberPostDef> {
         val list = mutableListOf(
-            RubberPostDef(lower.inlaneLeftX, lower.inlaneLeftTopY - 2f, 8f, accentColor),
-            RubberPostDef(lower.inlaneRightX, lower.inlaneRightTopY - 2f, 8f, accentColor),
+            RubberPostDef(lower.inlaneLeftX, lower.inlaneLeftTopY - 2f, 5.5f, accentColor),
+            RubberPostDef(lower.inlaneRightX, lower.inlaneRightTopY - 2f, 5.5f, accentColor),
             RubberPostDef(42f, 345f, 7.5f, accentColor),
             RubberPostDef(460f, 345f, 7.5f, accentColor)
         )
@@ -427,9 +432,9 @@ object TableCatalog {
             ),
             slingshots = standardSlingshots(),
             dropTargets = listOf(
-                DropTargetDef("t1", "classic_bank", Vec2(42f, 465f), Vec2(42f, 502f), 400, 0xFF76FF03.toInt()),
-                DropTargetDef("t2", "classic_bank", Vec2(42f, 512f), Vec2(42f, 549f), 400, 0xFF76FF03.toInt()),
-                DropTargetDef("t3", "classic_bank", Vec2(42f, 559f), Vec2(42f, 596f), 400, 0xFF76FF03.toInt())
+                DropTargetDef("t1", "classic_bank", Vec2(42f, 435f), Vec2(42f, 472f), 400, 0xFF76FF03.toInt()),
+                DropTargetDef("t2", "classic_bank", Vec2(42f, 482f), Vec2(42f, 519f), 400, 0xFF76FF03.toInt()),
+                DropTargetDef("t3", "classic_bank", Vec2(42f, 529f), Vec2(42f, 566f), 400, 0xFF76FF03.toInt())
             ),
             rollovers = listOf(
                 RolloverDef("roll_1", 118f, 138f, 14f, "M", 200),
@@ -523,9 +528,9 @@ object TableCatalog {
                 SlingshotDef("sling_right", Vec2(416f, 668f), Vec2(416f, 742f), Vec2(356f, 774f), 600f, 180)
             ),
             dropTargets = listOf(
-                DropTargetDef("at1", "arcade_left", Vec2(42f, 455f), Vec2(42f, 495f), 450, 0xFF00E5FF.toInt()),
-                DropTargetDef("at2", "arcade_left", Vec2(42f, 505f), Vec2(42f, 545f), 450, 0xFF00E5FF.toInt()),
-                DropTargetDef("at3", "arcade_left", Vec2(42f, 555f), Vec2(42f, 595f), 450, 0xFF00E5FF.toInt()),
+                DropTargetDef("at1", "arcade_left", Vec2(42f, 425f), Vec2(42f, 465f), 450, 0xFF00E5FF.toInt()),
+                DropTargetDef("at2", "arcade_left", Vec2(42f, 475f), Vec2(42f, 515f), 450, 0xFF00E5FF.toInt()),
+                DropTargetDef("at3", "arcade_left", Vec2(42f, 525f), Vec2(42f, 565f), 450, 0xFF00E5FF.toInt()),
                 DropTargetDef("at4", "arcade_right", Vec2(462f, 285f), Vec2(462f, 325f), 450, 0xFFFF2E93.toInt()),
                 DropTargetDef("at5", "arcade_right", Vec2(462f, 335f), Vec2(462f, 375f), 450, 0xFFFF2E93.toInt())
             ),
@@ -537,7 +542,7 @@ object TableCatalog {
                 VukDef("vuk_arcade", "EXPULSOR VUK", 94f, 355f, 19f, 0.48f, "ramp_jackpot", Vec2(0.7f, -0.7f), 640f, 1100, true, false, 0xFF00E5FF.toInt())
             ),
             captiveBalls = listOf(
-                CaptiveBallDef("cb_arcade", "BOLA CAUTIVA 1UP", Vec2(96f, 565f), Vec2(78f, 498f), 400, 1600, true, 0xFFFF2E93.toInt())
+                CaptiveBallDef("cb_arcade", "BOLA CAUTIVA 1UP", Vec2(98f, 482f), Vec2(82f, 420f), 400, 1600, true, 0xFFFF2E93.toInt())
             ),
             spinners = listOf(SpinnerDef("asp1", 408f, 268f, 36f, 150)),
             kickback = KickbackDef(36f, 820f),
@@ -567,8 +572,9 @@ object TableCatalog {
             artworkTint = 0x24F72585
         )
         val extraWalls = topRolloverDividers() + listOf(
-            WallSegment(Vec2(126f, 470f), Vec2(168f, 530f), SurfaceMaterial.RUBBER_BAND),
-            WallSegment(Vec2(378f, 470f), Vec2(336f, 530f), SurfaceMaterial.RUBBER_BAND)
+            // Angled cyber fins deflecting shots toward center playfield (never back into outlanes!)
+            WallSegment(Vec2(156f, 462f), Vec2(128f, 512f), SurfaceMaterial.RUBBER_BAND),
+            WallSegment(Vec2(348f, 462f), Vec2(376f, 512f), SurfaceMaterial.RUBBER_BAND)
         )
         val cyberLoop = RampDef(
             id = "ramp_cyber",
@@ -590,7 +596,7 @@ object TableCatalog {
             leftFlipperX = 152f, rightFlipperX = 352f,
             leftFlipperY = 846f, rightFlipperY = 846f, flipperLen = 80f,
             inlaneLeftX = 54f, inlaneRightX = 446f,
-            inlaneLeftTopY = 640f, inlaneRightTopY = 668f,
+            inlaneLeftTopY = 656f, inlaneRightTopY = 668f,
             doubleLeftInlane = true,
             leftSideWallStyle = 2
         )
@@ -615,10 +621,10 @@ object TableCatalog {
                 SlingshotDef("sling_right", Vec2(414f, 632f), Vec2(414f, 744f), Vec2(354f, 782f), 560f, 160)
             ),
             dropTargets = listOf(
-                DropTargetDef("nt1", "neon_bank", Vec2(42f, 430f), Vec2(42f, 466f), 400, 0xFF00F5D4.toInt()),
-                DropTargetDef("nt2", "neon_bank", Vec2(42f, 474f), Vec2(42f, 510f), 400, 0xFFF72585.toInt()),
-                DropTargetDef("nt3", "neon_bank", Vec2(42f, 518f), Vec2(42f, 554f), 400, 0xFF00F5D4.toInt()),
-                DropTargetDef("nt4", "neon_bank", Vec2(42f, 562f), Vec2(42f, 598f), 400, 0xFFF72585.toInt())
+                DropTargetDef("nt1", "neon_bank", Vec2(42f, 398f), Vec2(42f, 434f), 400, 0xFF00F5D4.toInt()),
+                DropTargetDef("nt2", "neon_bank", Vec2(42f, 442f), Vec2(42f, 478f), 400, 0xFFF72585.toInt()),
+                DropTargetDef("nt3", "neon_bank", Vec2(42f, 486f), Vec2(42f, 522f), 400, 0xFF00F5D4.toInt()),
+                DropTargetDef("nt4", "neon_bank", Vec2(42f, 530f), Vec2(42f, 566f), 400, 0xFFF72585.toInt())
             ),
             rollovers = topRollovers(listOf("N", "E", "O")),
             saucers = listOf(
@@ -812,7 +818,7 @@ object TableCatalog {
                 VukDef("vuk_zoo", "EXPULSOR CASCADA", 412f, 368f, 19f, 0.50f, "ramp_waterfall", Vec2(-0.8f, -0.6f), 640f, 1100, true, false, 0xFF48CAE4.toInt())
             ),
             captiveBalls = listOf(
-                CaptiveBallDef("cb_zoo", "BOLA CAUTIVA ZOO", Vec2(94f, 545f), Vec2(74f, 478f), 400, 1500, true, 0xFFE9C46A.toInt())
+                CaptiveBallDef("cb_zoo", "BOLA CAUTIVA ZOO", Vec2(94f, 486f), Vec2(74f, 422f), 400, 1500, true, 0xFFE9C46A.toInt())
             ),
             kickback = KickbackDef(34f, 822f),
             leftFlipperX = lower.leftFlipperX, rightFlipperX = lower.rightFlipperX,
@@ -888,9 +894,9 @@ object TableCatalog {
                 SlingshotDef("sling_right", Vec2(390f, 652f), Vec2(390f, 756f), Vec2(336f, 788f), 560f, 160)
             ),
             dropTargets = listOf(
-                DropTargetDef("ft1", "fire_left", Vec2(42f, 455f), Vec2(42f, 495f), 450, 0xFFFF6D00.toInt()),
-                DropTargetDef("ft2", "fire_left", Vec2(42f, 505f), Vec2(42f, 545f), 450, 0xFFFF6D00.toInt()),
-                DropTargetDef("ft3", "fire_left", Vec2(42f, 555f), Vec2(42f, 595f), 450, 0xFFFFD600.toInt()),
+                DropTargetDef("ft1", "fire_left", Vec2(42f, 425f), Vec2(42f, 465f), 450, 0xFFFF6D00.toInt()),
+                DropTargetDef("ft2", "fire_left", Vec2(42f, 475f), Vec2(42f, 515f), 450, 0xFFFF6D00.toInt()),
+                DropTargetDef("ft3", "fire_left", Vec2(42f, 525f), Vec2(42f, 565f), 450, 0xFFFFD600.toInt()),
                 DropTargetDef("ft4", "fire_right", Vec2(462f, 455f), Vec2(462f, 495f), 450, 0xFFFF6D00.toInt()),
                 DropTargetDef("ft5", "fire_right", Vec2(462f, 505f), Vec2(462f, 545f), 450, 0xFFFF6D00.toInt()),
                 DropTargetDef("ft6", "fire_right", Vec2(462f, 555f), Vec2(462f, 595f), 450, 0xFFFFD600.toInt())
@@ -1035,6 +1041,7 @@ object TableCatalog {
             subtitle = "Arco gótico + 2 rampas cruzadas + cripta",
             inspiration = "Inspirada en Slot Shots: Dracula",
             description = "Arco gótico apuntado, doble rampa cruzada a 2 alturas, túnel subterráneo, slingshots asimétricos estilo colmillo, planos inclinados y ataúd Bash Toy.",
+            typology = "Multinivel / Rampas",
             theme = theme,
             walls = buildCabinetWalls(UpperArchStyle.GOTHIC_ARCH, lower, extraWalls),
             islands = islands,
@@ -1054,9 +1061,9 @@ object TableCatalog {
                 SlingshotDef("sling_right", Vec2(406f, 666f), Vec2(406f, 752f), Vec2(346f, 782f), 580f, 175)
             ),
             dropTargets = listOf(
-                DropTargetDef("dt1", "drac_bank", Vec2(42f, 452f), Vec2(42f, 492f), 500, 0xFFFF1744.toInt()),
-                DropTargetDef("dt2", "drac_bank", Vec2(42f, 502f), Vec2(42f, 542f), 500, 0xFFE040FB.toInt()),
-                DropTargetDef("dt3", "drac_bank", Vec2(42f, 552f), Vec2(42f, 592f), 500, 0xFFFF1744.toInt())
+                DropTargetDef("dt1", "drac_bank", Vec2(42f, 422f), Vec2(42f, 462f), 500, 0xFFFF1744.toInt()),
+                DropTargetDef("dt2", "drac_bank", Vec2(42f, 472f), Vec2(42f, 512f), 500, 0xFFE040FB.toInt()),
+                DropTargetDef("dt3", "drac_bank", Vec2(42f, 522f), Vec2(42f, 562f), 500, 0xFFFF1744.toInt())
             ),
             rollovers = topRollovers(listOf("B", "A", "T")),
             vuks = listOf(
@@ -1186,7 +1193,7 @@ object TableCatalog {
             leftFlipperX = 148f, rightFlipperX = 356f,
             leftFlipperY = 846f, rightFlipperY = 846f, flipperLen = 86f,
             inlaneLeftX = 52f, inlaneRightX = 452f,
-            inlaneLeftTopY = 648f, inlaneRightTopY = 648f,
+            inlaneLeftTopY = 654f, inlaneRightTopY = 648f,
             doubleLeftInlane = true, doubleRightInlane = true,
             leftSideWallStyle = 3
         )
@@ -1196,6 +1203,7 @@ object TableCatalog {
             subtitle = "Popa de galeón + doble pasillo + vórtice",
             inspiration = "Inspirada en Slot Shots: Kraken",
             description = "Popa cuadrada de galeón, doble carril interior a babor y estribor, slingshots de cañón compactos, vórtice magnético, 2 rampas y jefe Kraken.",
+            typology = "Multinivel / Rampas",
             theme = theme,
             walls = buildCabinetWalls(UpperArchStyle.GALLEON_STERN, lower, extraWalls),
             islands = islands,
@@ -1358,6 +1366,7 @@ object TableCatalog {
             subtitle = "Marquesina Vegas + rampas 777 + poste central",
             inspiration = "Inspirada en Slot Shots: Slot Shotz",
             description = "Marquesina casino, flippers anchos con poste central, slingshots amplios dorados, rampas 777/VIP, bóveda subterránea, ruleta magnética y rodillo 777.",
+            typology = "Multinivel / Rampas",
             theme = theme,
             walls = buildCabinetWalls(UpperArchStyle.VEGAS_MARQUEE, lower, extraWalls),
             islands = islands,
@@ -1516,6 +1525,7 @@ object TableCatalog {
             subtitle = "Techo pirámide + 3 planos + catacumbas",
             inspiration = "Inspirada en Slot Shots: Tomb",
             description = "Perímetro piramidal escalonado, 3 planos inclinados, flippers escalonados con slingshots piramidales, 2 catacumbas subterráneas y puente del Faraón.",
+            typology = "Multinivel / Rampas",
             theme = theme,
             walls = buildCabinetWalls(UpperArchStyle.PYRAMID_APEX, lower, extraWalls),
             islands = islands,
@@ -1536,9 +1546,9 @@ object TableCatalog {
                 SlingshotDef("sling_right", Vec2(408f, 646f), Vec2(408f, 744f), Vec2(342f, 780f), 570f, 180)
             ),
             dropTargets = listOf(
-                DropTargetDef("tmt1", "tomb_bank", Vec2(42f, 500f), Vec2(42f, 538f), 450, 0xFFFFB74D.toInt()),
-                DropTargetDef("tmt2", "tomb_bank", Vec2(42f, 546f), Vec2(42f, 584f), 450, 0xFF76FF03.toInt()),
-                DropTargetDef("tmt3", "tomb_bank", Vec2(42f, 592f), Vec2(42f, 630f), 450, 0xFFB388FF.toInt())
+                DropTargetDef("tmt1", "tomb_bank", Vec2(42f, 435f), Vec2(42f, 473f), 450, 0xFFFFB74D.toInt()),
+                DropTargetDef("tmt2", "tomb_bank", Vec2(42f, 481f), Vec2(42f, 519f), 450, 0xFF76FF03.toInt()),
+                DropTargetDef("tmt3", "tomb_bank", Vec2(42f, 527f), Vec2(42f, 565f), 450, 0xFFB388FF.toInt())
             ),
             rollovers = topRollovers(listOf("R", "I", "P")),
             vuks = listOf(
@@ -1549,6 +1559,420 @@ object TableCatalog {
             ),
             spinners = listOf(SpinnerDef("tsp1", 102f, 275f, 34f, 160)),
             kickback = KickbackDef(40f, 822f),
+            leftFlipperX = lower.leftFlipperX, rightFlipperX = lower.rightFlipperX,
+            leftFlipperY = lower.leftFlipperY, rightFlipperY = lower.rightFlipperY,
+            flipperLen = lower.flipperLen
+        )
+    }
+
+    // =========================================================================
+    // 11. ROBOT GUARDIÁN (TIPOLOGÍA: ARENA 4 FLIPPERS + OBJETIVOS MÓVILES)
+    //     Inspirada en Zaccaria: Robot (1985).
+    //     SIN carriles superiores ni slingshots triangulares: galería curva de
+    //     6 dianas arriba, 2 robots patrullando en movimiento, 4 flippers en
+    //     reloj de arena, bola cautiva, VUK y rampa aérea.
+    // =========================================================================
+    private fun buildZacRobot(): TableDefinition {
+        val theme = TableTheme(
+            bgTop = 0xFF0A1424.toInt(),
+            bgBottom = 0xFF141828.toInt(),
+            cabinetOuter = 0xFF263238.toInt(),
+            railColor = 0xFF00E5FF.toInt(),
+            railGlow = 0xFF00E5FF.toInt(),
+            accentPrimary = 0xFFFF6D00.toInt(),
+            accentSecondary = 0xFF00E5FF.toInt(),
+            flipperColor = 0xFFFF6D00.toInt(),
+            flipperActiveColor = 0xFF00E5FF.toInt(),
+            slingshotFill = 0xFF1E293B.toInt(),
+            slingshotStroke = 0xFF00E5FF.toInt(),
+            laneGuideColor = 0xFF80D8FF.toInt(),
+            artworkTint = 0x2400E5FF
+        )
+        // Open lower flanks with angled steel rebound cheeks instead of triangular slingshots!
+        val lower = LowerDeckConfig(
+            leftFlipperX = 148f, rightFlipperX = 356f,
+            leftFlipperY = 846f, rightFlipperY = 846f, flipperLen = 84f,
+            inlaneLeftX = 54f, inlaneRightX = 450f,
+            inlaneLeftTopY = 695f, inlaneRightTopY = 695f,
+            leftSideWallStyle = 3
+        )
+        val extraWalls = listOf(
+            // Angled robotic side deflectors replacing standard slingshots
+            WallSegment(Vec2(84f, 676f), Vec2(128f, 756f), SurfaceMaterial.RUBBER_BAND),
+            WallSegment(Vec2(420f, 676f), Vec2(376f, 756f), SurfaceMaterial.RUBBER_BAND)
+        )
+        val skyTrack = RampDef(
+            id = "ramp_robot_sky",
+            label = "PISTA CYBORG",
+            entryPos = Vec2(94f, 345f),
+            entryRadius = 25f,
+            entryDir = Vec2(-0.10f, -0.99f),
+            minSpeed = 245f,
+            path = listOf(
+                Vec2(94f, 345f), Vec2(62f, 155f), Vec2(175f, 52f),
+                Vec2(345f, 62f), Vec2(436f, 180f), Vec2(432f, 445f), Vec2(432f, 695f)
+            ),
+            exitVel = Vec2(0f, 300f),
+            points = 2400,
+            color = 0xFF00E5FF.toInt(),
+            peakElevation = 0.62f
+        )
+        return TableDefinition(
+            id = "zac_robot",
+            name = "Robot Guardián",
+            subtitle = "4 Flippers + 2 Robots Móviles + SIN slingshots",
+            inspiration = "Inspirada en Zaccaria: Robot",
+            description = "Tipología Arena 4 Flippers: sin carriles superiores ni triángulos inferiores. Galería de 6 dianas arriba, 2 objetivos móviles patrullando, 4 flippers en reloj de arena y VUK aéreo.",
+            typology = "Arena 4 Flippers + Móviles",
+            theme = theme,
+            walls = buildCabinetWalls(UpperArchStyle.OCTAGON_ARCADE, lower, extraWalls),
+            movingTargets = listOf(
+                MovingTargetDef("mt_rob1", "ROBOT ALFA", Vec2(138f, 355f), Vec2(366f, 355f), 48f, 20f, 130f, 1000, 0xFFFF6D00.toInt()),
+                MovingTargetDef("mt_rob2", "ROBOT BETA", Vec2(348f, 444f), Vec2(156f, 444f), 46f, 20f, 155f, 1200, 0xFF00E5FF.toInt())
+            ),
+            posts = buildLowerPosts(lower, 0xFFFF6D00.toInt()) + listOf(
+                RubberPostDef(84f, 676f, 9f, 0xFF00E5FF.toInt()),
+                RubberPostDef(420f, 676f, 9f, 0xFF00E5FF.toInt()),
+                RubberPostDef(128f, 756f, 8f, 0xFFFF6D00.toInt()),
+                RubberPostDef(376f, 756f, 8f, 0xFFFF6D00.toInt())
+            ),
+            ramps = listOf(skyTrack),
+            // QUAD FLIPPER ARENA: dual opposing mid-field flippers + dual lower flippers!
+            upperFlipper = UpperFlipperDef(Vec2(76f, 504f), length = 58f, isRightSide = false),
+            extraUpperFlippers = listOf(UpperFlipperDef(Vec2(428f, 504f), length = 58f, isRightSide = true)),
+            bashToy = BashToyDef("bt_mech", "NÚCLEO MECH", 252f, 245f, 82f, 34f, 4, 800, 5500, 0xFFFF6D00.toInt()),
+            bumpers = listOf(
+                PopBumperDef("rb1", 154f, 268f, 24f, 590f, 350, "BOT", 0xFF00E5FF.toInt()),
+                PopBumperDef("rb2", 350f, 268f, 24f, 590f, 350, "BOT", 0xFFFF6D00.toInt())
+            ),
+            slingshots = emptyList(), // Genuine non-slingshot arena layout!
+            // 6-target curved upper drop-target firing range (NO top rollover lanes!)
+            dropTargets = listOf(
+                DropTargetDef("rt1", "robot_top", Vec2(118f, 140f), Vec2(152f, 118f), 500, 0xFF00E5FF.toInt()),
+                DropTargetDef("rt2", "robot_top", Vec2(164f, 112f), Vec2(204f, 102f), 500, 0xFFFF6D00.toInt()),
+                DropTargetDef("rt3", "robot_top", Vec2(216f, 100f), Vec2(252f, 98f), 500, 0xFF00E5FF.toInt()),
+                DropTargetDef("rt4", "robot_top", Vec2(262f, 98f), Vec2(298f, 102f), 500, 0xFFFF6D00.toInt()),
+                DropTargetDef("rt5", "robot_top", Vec2(310f, 106f), Vec2(348f, 118f), 500, 0xFF00E5FF.toInt()),
+                DropTargetDef("rt6", "robot_top", Vec2(358f, 124f), Vec2(390f, 144f), 500, 0xFFFF6D00.toInt())
+            ),
+            rollovers = emptyList(),
+            vuks = listOf(
+                VukDef("vuk_robot", "VUK CYBORG", 252f, 165f, 20f, 0.48f, "ramp_robot_sky", Vec2(0f, 1f), 660f, 1500, true, true, 0xFF00E5FF.toInt())
+            ),
+            captiveBalls = listOf(
+                CaptiveBallDef("cb_robot", "CÉLULA CAUTIVA", Vec2(406f, 430f), Vec2(436f, 368f), 450, 1800, true, 0xFFFF6D00.toInt())
+            ),
+            standupTargets = listOf(
+                StandupTargetDef("st_rob_l", "ENERGÍA", Vec2(40f, 465f), Vec2(40f, 515f), 500, true, 0xFF00E5FF.toInt()),
+                StandupTargetDef("st_rob_r", "ESCUDO", Vec2(464f, 465f), Vec2(464f, 515f), 500, true, 0xFFFF6D00.toInt())
+            ),
+            kickback = KickbackDef(36f, 822f),
+            leftFlipperX = lower.leftFlipperX, rightFlipperX = lower.rightFlipperX,
+            leftFlipperY = lower.leftFlipperY, rightFlipperY = lower.rightFlipperY,
+            flipperLen = lower.flipperLen
+        )
+    }
+
+    // =========================================================================
+    // 12. MÁQUINA DEL TIEMPO (TIPOLOGÍA: DOBLE NIVEL / DISCOS GIRATORIOS)
+    //     Inspirada en Zaccaria: Time Machine & Pinball Champ '82.
+    //     Balcón elevado de segundo nivel con flipper superior, 2 discos
+    //     giratorios motorizados en contra-rotación, túnel temporal, rampa
+    //     doble y plano inclinado.
+    // =========================================================================
+    private fun buildZacTimeMachine(): TableDefinition {
+        val theme = TableTheme(
+            bgTop = 0xFF0A0D2E.toInt(),
+            bgBottom = 0xFF1A0928.toInt(),
+            cabinetOuter = 0xFF1B2438.toInt(),
+            railColor = 0xFFFFD54F.toInt(),
+            railGlow = 0xFF40C4FF.toInt(),
+            accentPrimary = 0xFF40C4FF.toInt(),
+            accentSecondary = 0xFFFFD54F.toInt(),
+            flipperColor = 0xFF40C4FF.toInt(),
+            flipperActiveColor = 0xFFFFD54F.toInt(),
+            slingshotFill = 0xFF1A1F4B.toInt(),
+            slingshotStroke = 0xFF40C4FF.toInt(),
+            laneGuideColor = 0xFFFFD54F.toInt(),
+            artworkTint = 0x2640C4FF
+        )
+        val lower = LowerDeckConfig(
+            leftFlipperX = 148f, rightFlipperX = 356f,
+            leftFlipperY = 846f, rightFlipperY = 846f, flipperLen = 84f,
+            inlaneLeftX = 56f, inlaneRightX = 448f,
+            inlaneLeftTopY = 668f, inlaneRightTopY = 668f,
+            leftSideWallStyle = 3
+        )
+        val chronoRamp = RampDef(
+            id = "ramp_chrono",
+            label = "SALTO TEMPORAL",
+            entryPos = Vec2(106f, 340f),
+            entryRadius = 25f,
+            entryDir = Vec2(-0.08f, -0.99f),
+            minSpeed = 245f,
+            path = listOf(
+                Vec2(106f, 340f), Vec2(70f, 160f), Vec2(185f, 54f),
+                Vec2(345f, 68f), Vec2(436f, 188f), Vec2(432f, 445f), Vec2(432f, 668f)
+            ),
+            exitVel = Vec2(0f, 305f),
+            points = 2300,
+            color = 0xFF40C4FF.toInt(),
+            peakElevation = 0.64f
+        )
+        val deckReturnRamp = RampDef(
+            id = "ramp_deck_return",
+            label = "ESPIRAL CRONOS",
+            entryPos = Vec2(390f, 330f),
+            entryRadius = 25f,
+            entryDir = Vec2(0.10f, -0.99f),
+            minSpeed = 245f,
+            path = listOf(
+                Vec2(390f, 330f), Vec2(372f, 178f), Vec2(250f, 108f),
+                Vec2(118f, 190f), Vec2(72f, 440f), Vec2(72f, 668f)
+            ),
+            exitVel = Vec2(0f, 300f),
+            points = 1950,
+            color = 0xFFFFD54F.toInt(),
+            peakElevation = 0.38f
+        )
+        return TableDefinition(
+            id = "zac_time_machine",
+            name = "Máquina del Tiempo",
+            subtitle = "Balcón 2º Nivel + 2 Discos Giratorios",
+            inspiration = "Inspirada en Zaccaria: Time Machine",
+            description = "Tipología Doble Nivel: cubierta superior elevada sobre pilares, 2 discos giratorios motorizados en contra-rotación, 2 rampas cruzadas, VUK y túnel temporal.",
+            typology = "Doble Nivel + Discos",
+            theme = theme,
+            walls = buildCabinetWalls(UpperArchStyle.WARP_LOOP, lower),
+            upperDecks = listOf(
+                UpperDeckDef("deck_chrono", "NIVEL 2: CRONOS", 174f, 220f, 176f, 132f, 0.26f, 0xFF40C4FF.toInt())
+            ),
+            spinningDiscs = listOf(
+                SpinningDiscDef("disc_past", 174f, 488f, 48f, 6.2f, 1020f, 0xFF40C4FF.toInt()),
+                SpinningDiscDef("disc_future", 330f, 488f, 48f, -6.2f, 1020f, 0xFFFFD54F.toInt())
+            ),
+            slopeZones = listOf(
+                SlopeZoneDef("tm_warp_slope", "IMPULSO TEMPORAL", 252f, 610f, 118f, 68f, 0f, -260f, 0.16f, 0xFF40C4FF.toInt())
+            ),
+            sinkholes = listOf(
+                SinkholeDef("tm_wormhole", "TÚNEL 1983", 174f, 168f, 21f, 368f, 390f, Vec2(-0.85f, 0.52f), 640f, 0.70f, 1850, true, 0xFFFFD54F.toInt())
+            ),
+            posts = buildLowerPosts(lower, 0xFF40C4FF.toInt()),
+            ramps = listOf(chronoRamp, deckReturnRamp),
+            upperFlipper = UpperFlipperDef(Vec2(396f, 264f), length = 54f, isRightSide = true),
+            bumpers = listOf(
+                PopBumperDef("tmb1", 252f, 240f, 25f, 590f, 400, "83", 0xFFFFD54F.toInt()),
+                PopBumperDef("tmb2", 316f, 184f, 22f, 560f, 350, "2026", 0xFF40C4FF.toInt())
+            ),
+            slingshots = listOf(
+                SlingshotDef("sling_left", Vec2(88f, 660f), Vec2(88f, 748f), Vec2(150f, 780f), 560f, 175),
+                SlingshotDef("sling_right", Vec2(416f, 660f), Vec2(416f, 748f), Vec2(354f, 780f), 560f, 175)
+            ),
+            dropTargets = listOf(
+                DropTargetDef("tmt1", "time_bank", Vec2(42f, 420f), Vec2(42f, 460f), 500, 0xFF40C4FF.toInt()),
+                DropTargetDef("tmt2", "time_bank", Vec2(42f, 470f), Vec2(42f, 510f), 500, 0xFFFFD54F.toInt()),
+                DropTargetDef("tmt3", "time_bank", Vec2(42f, 520f), Vec2(42f, 560f), 500, 0xFF40C4FF.toInt())
+            ),
+            rollovers = emptyList(),
+            vuks = listOf(
+                VukDef("vuk_chrono", "VUK CRONOS", 252f, 362f, 19f, 0.48f, "ramp_chrono", Vec2(0f, -1f), 660f, 1350, true, false, 0xFF40C4FF.toInt())
+            ),
+            standupTargets = listOf(
+                StandupTargetDef("st_tm_r", "REARM", Vec2(460f, 435f), Vec2(460f, 485f), 500, true, 0xFFFFD54F.toInt())
+            ),
+            kickback = KickbackDef(38f, 822f),
+            leftFlipperX = lower.leftFlipperX, rightFlipperX = lower.rightFlipperX,
+            leftFlipperY = lower.leftFlipperY, rightFlipperY = lower.rightFlipperY,
+            flipperLen = lower.flipperLen
+        )
+    }
+
+    // =========================================================================
+    // 13. CIRCO RETRO EM (TIPOLOGÍA: ELECTROMECÁNICA CLÁSICA DE LOS 70)
+    //     Inspirada en Zaccaria: Circus & Lucky Fruit.
+    //     SIN rampas, SIN triángulos slingshot, SIN carriles superiores:
+    //     campo abierto vintage con 7 bumpers seta en constelación, 2 discos
+    //     de feria giratorios, 3 hoyos kickout, 2 bolas cautivas y postes
+    //     de rebote clásicos.
+    // =========================================================================
+    private fun buildZacCircusEM(): TableDefinition {
+        val theme = TableTheme(
+            bgTop = 0xFF3E180B.toInt(),
+            bgBottom = 0xFF26120A.toInt(),
+            cabinetOuter = 0xFF4E2312.toInt(),
+            railColor = 0xFFFFCC80.toInt(),
+            railGlow = 0xFFFFAB40.toInt(),
+            accentPrimary = 0xFFFFD54F.toInt(),
+            accentSecondary = 0xFFFF5252.toInt(),
+            flipperColor = 0xFFFFD54F.toInt(),
+            flipperActiveColor = 0xFFFF5252.toInt(),
+            slingshotFill = 0xFF6D2110.toInt(),
+            slingshotStroke = 0xFFFFD54F.toInt(),
+            laneGuideColor = 0xFFFFCC80.toInt(),
+            artworkTint = 0x26FFD54F
+        )
+        val lower = LowerDeckConfig(
+            leftFlipperX = 148f, rightFlipperX = 356f,
+            leftFlipperY = 846f, rightFlipperY = 846f, flipperLen = 84f,
+            inlaneLeftX = 50f, inlaneRightX = 454f,
+            inlaneLeftTopY = 696f, inlaneRightTopY = 696f,
+            leftSideWallStyle = 3,
+            centerSavePost = true
+        )
+        return TableDefinition(
+            id = "zac_circus_em",
+            name = "Circo Retro EM",
+            subtitle = "7 Bumpers + 2 Discos + SIN rampas ni slingshots",
+            inspiration = "Inspirada en Zaccaria: Circus / Lucky Fruit",
+            description = "Tipología Electromecánica (años 70): tablero abierto sin rampas ni triángulos, constelación de 7 bumpers seta, 2 discos de feria, 3 hoyos kickout y 2 bolas cautivas.",
+            typology = "Clásica EM Retro",
+            theme = theme,
+            walls = buildCabinetWalls(UpperArchStyle.CLASSIC_DOME, lower),
+            spinningDiscs = listOf(
+                SpinningDiscDef("disc_circus_l", 162f, 545f, 46f, 5.8f, 940f, 0xFFFF5252.toInt()),
+                SpinningDiscDef("disc_circus_r", 342f, 545f, 46f, -5.8f, 940f, 0xFFFFD54F.toInt())
+            ),
+            // Vintage rubber bumper-posts replacing bottom triangular slingshots!
+            posts = buildLowerPosts(lower, 0xFFFFD54F.toInt()) + listOf(
+                RubberPostDef(108f, 678f, 14f, 0xFFFF5252.toInt()),
+                RubberPostDef(142f, 738f, 13f, 0xFFFFD54F.toInt()),
+                RubberPostDef(396f, 678f, 14f, 0xFFFF5252.toInt()),
+                RubberPostDef(362f, 738f, 13f, 0xFFFFD54F.toInt()),
+                RubberPostDef(252f, 632f, 12f, 0xFFFFD54F.toInt())
+            ),
+            ramps = emptyList(), // Pure authentic EM non-ramp playfield!
+            bumpers = listOf(
+                PopBumperDef("cb1", 252f, 148f, 25f, 560f, 500, "100", 0xFFFF5252.toInt()),
+                PopBumperDef("cb2", 156f, 224f, 24f, 560f, 300, "50", 0xFFFFD54F.toInt()),
+                PopBumperDef("cb3", 348f, 224f, 24f, 560f, 300, "50", 0xFFFFD54F.toInt()),
+                PopBumperDef("cb4", 252f, 286f, 27f, 600f, 500, "500", 0xFF4CAF50.toInt()),
+                PopBumperDef("cb5", 136f, 355f, 23f, 550f, 300, "100", 0xFF40C4FF.toInt()),
+                PopBumperDef("cb6", 368f, 355f, 23f, 550f, 300, "100", 0xFF40C4FF.toInt()),
+                PopBumperDef("cb7", 252f, 412f, 25f, 580f, 400, "250", 0xFFFF5252.toInt())
+            ),
+            slingshots = emptyList(), // Pure EM post-bounce lower apron!
+            dropTargets = emptyList(),
+            rollovers = listOf(
+                RolloverDef("em_r1", 108f, 152f, 15f, "★", 300),
+                RolloverDef("em_r2", 396f, 152f, 15f, "★", 300),
+                RolloverDef("em_r3", 252f, 704f, 15f, "X", 400)
+            ),
+            saucers = listOf(
+                SaucerDef("em_s1", 84f, 272f, 20f, Vec2(0.82f, 0.57f), 580f, 1000, false, 0xFFFFD54F.toInt()),
+                SaucerDef("em_s2", 420f, 272f, 20f, Vec2(-0.82f, 0.57f), 580f, 1000, false, 0xFFFF5252.toInt()),
+                SaucerDef("em_s3", 252f, 495f, 20f, Vec2(0.15f, -0.98f), 620f, 1500, true, 0xFF4CAF50.toInt())
+            ),
+            captiveBalls = listOf(
+                CaptiveBallDef("cb_em_l", "DIANA CIRCO IZQ", Vec2(72f, 505f), Vec2(56f, 438f), 350, 1400, true, 0xFFFF5252.toInt()),
+                CaptiveBallDef("cb_em_r", "DIANA CIRCO DER", Vec2(432f, 505f), Vec2(448f, 438f), 350, 1400, true, 0xFFFFD54F.toInt())
+            ),
+            standupTargets = listOf(
+                StandupTargetDef("st_em_1", "1000", Vec2(40f, 520f), Vec2(40f, 565f), 600, true, 0xFFFFD54F.toInt()),
+                StandupTargetDef("st_em_2", "1000", Vec2(464f, 520f), Vec2(464f, 565f), 600, true, 0xFFFF5252.toInt())
+            ),
+            kickback = KickbackDef(34f, 822f),
+            leftFlipperX = lower.leftFlipperX, rightFlipperX = lower.rightFlipperX,
+            leftFlipperY = lower.leftFlipperY, rightFlipperY = lower.rightFlipperY,
+            flipperLen = lower.flipperLen
+        )
+    }
+
+    // =========================================================================
+    // 14. CASTILLO MÁGICO (TIPOLOGÍA: CUÁDRUPLE FLIPPER + PUENTES Y GUARDIÁN)
+    //     Inspirada en Zaccaria: Magic Castle & Farfalla.
+    //     4 flippers (2 escalonados abajo + 2 superiores cruzados), gárgola
+    //     móvil, puente levadizo inclinado hacia VUK -> rampa de almenas,
+    //     doble galería lateral de dianas y disco mágico.
+    // =========================================================================
+    private fun buildZacMagicCastle(): TableDefinition {
+        val theme = TableTheme(
+            bgTop = 0xFF1A0933.toInt(),
+            bgBottom = 0xFF0A1426.toInt(),
+            cabinetOuter = 0xFF281845.toInt(),
+            railColor = 0xFFB388FF.toInt(),
+            railGlow = 0xFF69F0AE.toInt(),
+            accentPrimary = 0xFF69F0AE.toInt(),
+            accentSecondary = 0xFFFFD740.toInt(),
+            flipperColor = 0xFFB388FF.toInt(),
+            flipperActiveColor = 0xFF69F0AE.toInt(),
+            slingshotFill = 0xFF2B1252.toInt(),
+            slingshotStroke = 0xFF69F0AE.toInt(),
+            laneGuideColor = 0xFFFFD740.toInt(),
+            artworkTint = 0x26B388FF
+        )
+        val lower = LowerDeckConfig(
+            leftFlipperX = 148f, rightFlipperX = 356f,
+            leftFlipperY = 850f, rightFlipperY = 842f, flipperLen = 83f,
+            inlaneLeftX = 56f, inlaneRightX = 448f,
+            inlaneLeftTopY = 668f, inlaneRightTopY = 668f,
+            doubleLeftInlane = true,
+            leftSideWallStyle = 3
+        )
+        val battlementRamp = RampDef(
+            id = "ramp_magic_wall",
+            label = "ALMENAS MÁGICAS",
+            entryPos = Vec2(252f, 220f),
+            entryRadius = 26f,
+            entryDir = Vec2(0f, -1f),
+            minSpeed = 240f,
+            path = listOf(
+                Vec2(252f, 220f), Vec2(252f, 74f), Vec2(368f, 84f),
+                Vec2(436f, 195f), Vec2(432f, 450f), Vec2(432f, 668f)
+            ),
+            exitVel = Vec2(0f, 305f),
+            points = 2500,
+            color = 0xFF69F0AE.toInt(),
+            peakElevation = 0.64f
+        )
+        return TableDefinition(
+            id = "zac_magic_castle",
+            name = "Castillo Mágico",
+            subtitle = "4 Flippers + Gárgola Móvil + Puente Levadizo",
+            inspiration = "Inspirada en Zaccaria: Magic Castle / Farfalla",
+            description = "Tipología Cuádruple Flipper: 2 flippers inferiores escalonados + 2 superiores enfrentados, gárgola móvil protegiendo el puente levadizo y VUK a las almenas.",
+            typology = "4 Flippers + Puentes",
+            theme = theme,
+            walls = buildCabinetWalls(UpperArchStyle.GOTHIC_ARCH, lower),
+            upperDecks = listOf(
+                UpperDeckDef("deck_castle", "TORREÓN", 252f, 148f, 168f, 92f, 0.24f, 0xFFB388FF.toInt())
+            ),
+            movingTargets = listOf(
+                MovingTargetDef("mt_gargoyle", "GÁRGOLA", Vec2(168f, 338f), Vec2(336f, 338f), 50f, 20f, 125f, 1100, 0xFF69F0AE.toInt())
+            ),
+            spinningDiscs = listOf(
+                SpinningDiscDef("disc_wizard", 252f, 575f, 46f, 6.4f, 960f, 0xFFB388FF.toInt())
+            ),
+            slopeZones = listOf(
+                SlopeZoneDef("mc_drawbridge", "PUENTE LEVADIZO", 252f, 435f, 110f, 84f, 0f, 280f, 0.19f, 0xFFFFD740.toInt())
+            ),
+            sinkholes = listOf(
+                SinkholeDef("mc_dungeon", "MAZMORRA", 92f, 255f, 20f, 412f, 255f, Vec2(-0.82f, 0.57f), 640f, 0.68f, 1700, true, 0xFFB388FF.toInt())
+            ),
+            posts = buildLowerPosts(lower, 0xFF69F0AE.toInt()),
+            ramps = listOf(battlementRamp),
+            upperFlipper = UpperFlipperDef(Vec2(76f, 502f), length = 54f, isRightSide = false),
+            extraUpperFlippers = listOf(UpperFlipperDef(Vec2(428f, 502f), length = 54f, isRightSide = true)),
+            bumpers = listOf(
+                PopBumperDef("mcb1", 154f, 215f, 22f, 570f, 350, "MAG", 0xFFB388FF.toInt()),
+                PopBumperDef("mcb2", 350f, 215f, 22f, 570f, 350, "MAG", 0xFF69F0AE.toInt())
+            ),
+            slingshots = listOf(
+                SlingshotDef("sling_left", Vec2(114f, 672f), Vec2(114f, 750f), Vec2(166f, 782f), 560f, 175),
+                SlingshotDef("sling_right", Vec2(414f, 668f), Vec2(414f, 748f), Vec2(352f, 780f), 560f, 175)
+            ),
+            dropTargets = listOf(
+                DropTargetDef("mct1", "magic_l", Vec2(42f, 368f), Vec2(42f, 404f), 450, 0xFF69F0AE.toInt()),
+                DropTargetDef("mct2", "magic_l", Vec2(42f, 412f), Vec2(42f, 448f), 450, 0xFFFFD740.toInt()),
+                DropTargetDef("mct3", "magic_l", Vec2(42f, 456f), Vec2(42f, 492f), 450, 0xFFB388FF.toInt()),
+                DropTargetDef("mct4", "magic_r", Vec2(462f, 368f), Vec2(462f, 404f), 450, 0xFF69F0AE.toInt()),
+                DropTargetDef("mct5", "magic_r", Vec2(462f, 412f), Vec2(462f, 448f), 450, 0xFFFFD740.toInt()),
+                DropTargetDef("mct6", "magic_r", Vec2(462f, 456f), Vec2(462f, 492f), 450, 0xFFB388FF.toInt())
+            ),
+            rollovers = emptyList(),
+            vuks = listOf(
+                VukDef("vuk_magic", "VUK ALMENAS", 252f, 278f, 19f, 0.48f, "ramp_magic_wall", Vec2(0f, -1f), 660f, 1450, true, false, 0xFF69F0AE.toInt())
+            ),
+            kickback = KickbackDef(36f, 822f),
             leftFlipperX = lower.leftFlipperX, rightFlipperX = lower.rightFlipperX,
             leftFlipperY = lower.leftFlipperY, rightFlipperY = lower.rightFlipperY,
             flipperLen = lower.flipperLen

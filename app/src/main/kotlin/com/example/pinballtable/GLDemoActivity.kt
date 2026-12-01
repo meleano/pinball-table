@@ -99,6 +99,7 @@ class GLDemoActivity : Activity(), Pinball3DOverlayView.Callbacks {
                 is GameEvent.VukLaunched -> vibrate(28)
                 is GameEvent.CaptiveTargetHit -> vibrate(32)
                 is GameEvent.StandupHit -> vibrate(14)
+                is GameEvent.MovingTargetHit -> vibrate(18)
                 is GameEvent.BashToyHit -> vibrate(18)
                 is GameEvent.BashToyDestroyed -> vibrate(45)
                 is GameEvent.KickbackSaved -> vibrate(28)

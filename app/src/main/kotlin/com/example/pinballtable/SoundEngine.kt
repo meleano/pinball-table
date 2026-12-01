@@ -58,6 +58,7 @@ class SoundEngine {
             is GameEvent.VukLaunched -> plungerPcm
             is GameEvent.CaptiveTargetHit -> multiballPcm
             is GameEvent.StandupHit -> targetPcm
+            is GameEvent.MovingTargetHit -> bumperPcm
             is GameEvent.SpinnerTick -> spinnerPcm
             is GameEvent.KickbackSaved -> slingshotPcm
             is GameEvent.PlungerRelease -> plungerPcm

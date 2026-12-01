@@ -322,8 +322,9 @@ class Pinball3DRenderer(
         // 3. 3D Wooden/Metallic Cabinet Frame & Extruded Walls
         drawCabinetAndWalls(prog)
 
-        // 4. Playfield multi-level zones (Inclined Planes, Sinkholes, VUKs, Captive Balls, Standups, Magnets, Islands, Bash Toy, Inserts)
+        // 4. Playfield multi-level zones (Inclined Planes, Spinning Discs, Sinkholes, VUKs, Captive Balls, Standups, Magnets, Islands, Bash Toy, Moving Targets, Inserts)
         drawSlopeZones3D(prog)
+        drawSpinningDiscs3D(prog)
         drawInsertsAndSockets(prog)
         drawSinkholes3D(prog)
         drawVuks3D(prog)
@@ -332,6 +333,7 @@ class Pinball3DRenderer(
         drawMagnet3D(prog)
         drawIslands3D(prog)
         drawBashToy3D(prog)
+        drawMovingTargets3D(prog)
 
         // 5. 3D Spinners & Drop Targets
         drawDropTargets(prog)
@@ -345,15 +347,21 @@ class Pinball3DRenderer(
         // 7. Plunger mechanism
         drawPlunger(prog)
 
-        // 8. 3D Tapered Bat Flippers (per-table custom geometry + optional upper mini-flipper)
+        // 8. 3D Tapered Bat Flippers (per-table custom geometry + single/dual/quad upper flippers)
         drawFlipper3D(prog, engine.table.leftFlipperX, engine.table.leftFlipperY, engine.table.flipperLen, engine.leftFlipperAngle, engine.leftFlipperPressed)
         drawFlipper3D(prog, engine.table.rightFlipperX, engine.table.rightFlipperY, engine.table.flipperLen, engine.rightFlipperAngle, engine.rightFlipperPressed)
-        engine.table.upperFlipper?.let { uf ->
+        val uFlippers = engine.table.allUpperFlippers
+        for (i in uFlippers.indices) {
+            val uf = uFlippers[i]
             val pressed = if (uf.isRightSide) engine.rightFlipperPressed else engine.leftFlipperPressed
-            drawFlipper3D(prog, uf.pivot.x, uf.pivot.y, uf.length, engine.upperFlipperAngle, pressed)
+            val angle = engine.upperFlipperAngles.getOrElse(i) {
+                if (uf.isRightSide) PinballEngine.RIGHT_REST_ANGLE else PinballEngine.LEFT_REST_ANGLE
+            }
+            drawFlipper3D(prog, uf.pivot.x, uf.pivot.y, uf.length, angle, pressed)
         }
 
-        // 9. Elevated 3D Wireform Ramps
+        // 9. Elevated 2nd-Floor Upper Decks & 3D Wireform Ramps
+        drawUpperDecks3D(prog)
         drawRamps3D(prog)
 
         // 10. 3D Chrome Pinballs + grounded cast shadows
@@ -927,6 +935,127 @@ class Pinball3DRenderer(
             // Real rolling 3D captive metallic sphere
             val ballModel = Mat4.translate(Vec3(wx(cb.x), r, wz(cb.y))).times(Mat4.scale(r))
             drawMesh(prog, sph, ballModel, cb.def.color, scaleColor(cb.def.color, 0.22f), 1f, 96f, 1.0f)
+        }
+    }
+
+    private fun drawSpinningDiscs3D(prog: Program) {
+        val cyl = cylinderMesh ?: return
+        val box = boxMesh ?: return
+        for (d in engine.table.spinningDiscs) {
+            val angle = engine.discAngles[d.id] ?: 0f
+            val r = d.radius * S
+            val cx = wx(d.x)
+            val cz = wz(d.y)
+
+            // Recessed chrome outer collar ring
+            drawMesh(
+                prog, cyl,
+                Mat4.translate(Vec3(cx, 0f, cz)).times(Mat4.scale(r * 1.05f, 0.020f, r * 1.05f)),
+                0xFFE2E8F0.toInt(), 0, 1f, 64f, 0.85f
+            )
+            // Colored motorized turntable body
+            drawMesh(
+                prog, cyl,
+                Mat4.translate(Vec3(cx, 0.014f, cz)).times(Mat4.scale(r * 0.96f, 0.022f, r * 0.96f)),
+                d.color, scaleColor(d.color, 0.25f), 0.96f, 40f, 0.6f
+            )
+            // Rotating cross-blades so the spin velocity is unmistakable in 3D
+            for (k in 0 until 2) {
+                val bar = Mat4.translate(Vec3(cx, 0.036f, cz))
+                    .times(Mat4.rotateY(angle + (k * PI * 0.5).toFloat()))
+                    .times(Mat4.scale(r * 1.82f, 0.014f, 0.055f))
+                drawMesh(prog, box, bar, 0xFFF8FAFC.toInt(), scaleColor(d.color, 0.35f), 0.95f, 64f, 0.85f)
+            }
+            // Central brushed steel spindle hub
+            drawMesh(
+                prog, cyl,
+                Mat4.translate(Vec3(cx, 0.022f, cz)).times(Mat4.scale(0.095f, 0.055f, 0.095f)),
+                0xFFE2E8F0.toInt(), 0, 1f, 80f, 0.95f
+            )
+        }
+    }
+
+    private fun drawMovingTargets3D(prog: Program) {
+        val box = boxMesh ?: return
+        val cyl = cylinderMesh ?: return
+        for (mt in engine.movingTargetStates) {
+            val def = mt.def
+            val flash = mt.flash
+            val dx = def.pointB.x - def.pointA.x
+            val dy = def.pointB.y - def.pointA.y
+            val len = sqrt(dx * dx + dy * dy).coerceAtLeast(1f)
+            val angle = atan2(dy, dx)
+
+            // Recessed chrome slide track rail between pointA and pointB
+            val rail = Mat4.translate(Vec3(wx((def.pointA.x + def.pointB.x) * 0.5f), 0.024f, wz((def.pointA.y + def.pointB.y) * 0.5f)))
+                .times(Mat4.rotateY(angle))
+                .times(Mat4.scale(len * S, 0.042f, 0.075f))
+            drawMesh(prog, box, rail, 0xFF94A3B8.toInt(), scaleColor(def.color, 0.18f), 1f, 64f, 0.85f)
+
+            // End-stop metallic bumper posts
+            for (pt in listOf(def.pointA, def.pointB)) {
+                drawMesh(
+                    prog, cyl,
+                    Mat4.translate(Vec3(wx(pt.x), 0f, wz(pt.y))).times(Mat4.scale(0.055f, 0.16f, 0.055f)),
+                    0xFFE2E8F0.toInt(), 0, 1f, 64f, 0.9f
+                )
+            }
+
+            // Sliding 3D armored guardian block at live (mt.x, mt.y)
+            val w3 = def.width * S
+            val d3 = def.height * S
+            val h3 = 0.28f + flash * 0.04f
+            val bodyCol = if (flash > 0.2f) Color.WHITE else def.color
+            val em = if (flash > 0.2f) Color.YELLOW else scaleColor(def.color, 0.35f)
+            drawMesh(prog, box, modelBox(wx(mt.x), h3 * 0.5f + 0.02f, wz(mt.y), w3, h3, d3), bodyCol, em, 1f, 56f, 0.8f)
+
+            // Top metallic visor strip
+            drawMesh(
+                prog, box,
+                modelBox(wx(mt.x), h3 + 0.03f, wz(mt.y), w3 * 0.72f, 0.035f, d3 * 0.52f),
+                0xFFF8FAFC.toInt(), scaleColor(def.color, 0.55f), 1f, 64f, 0.9f
+            )
+        }
+    }
+
+    private fun drawUpperDecks3D(prog: Program) {
+        val box = boxMesh ?: return
+        val cyl = cylinderMesh ?: return
+        for (deck in engine.table.upperDecks) {
+            val w3 = deck.width * S
+            val d3 = deck.height * S
+            val elev = deck.elevation
+            val cx = wx(deck.x)
+            val cz = wz(deck.y)
+
+            // 4 corner chrome support pillars rising from playfield up to balcony slab
+            val px = w3 * 0.44f
+            val pz = d3 * 0.44f
+            for (sx in listOf(-1f, 1f)) {
+                for (sz in listOf(-1f, 1f)) {
+                    drawMesh(
+                        prog, cyl,
+                        Mat4.translate(Vec3(cx + sx * px, 0f, cz + sz * pz)).times(Mat4.scale(0.035f, elev, 0.035f)),
+                        0xFFE2E8F0.toInt(), 0, 0.95f, 64f, 0.9f
+                    )
+                }
+            }
+
+            // Perimeter luminous rail frame around upper deck
+            val railH = 0.038f
+            val railT = 0.036f
+            drawMesh(prog, box, modelBox(cx, elev + 0.015f, cz - d3 * 0.5f, w3, railH, railT), deck.color, scaleColor(deck.color, 0.45f), 0.92f, 48f, 0.7f)
+            drawMesh(prog, box, modelBox(cx, elev + 0.015f, cz + d3 * 0.5f, w3, railH, railT), deck.color, scaleColor(deck.color, 0.45f), 0.92f, 48f, 0.7f)
+            drawMesh(prog, box, modelBox(cx - w3 * 0.5f, elev + 0.015f, cz, railT, railH, d3), deck.color, scaleColor(deck.color, 0.45f), 0.92f, 48f, 0.7f)
+            drawMesh(prog, box, modelBox(cx + w3 * 0.5f, elev + 0.015f, cz, railT, railH, d3), deck.color, scaleColor(deck.color, 0.45f), 0.92f, 48f, 0.7f)
+
+            // Translucent tinted plexiglass balcony slab (lets objects underneath shine through!)
+            drawMesh(
+                prog, box,
+                modelBox(cx, elev, cz, w3, 0.022f, d3),
+                deck.color, scaleColor(deck.color, 0.22f),
+                0.30f, 64f, 0.85f
+            )
         }
     }
 

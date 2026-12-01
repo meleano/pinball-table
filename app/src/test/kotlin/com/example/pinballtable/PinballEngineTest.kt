@@ -14,18 +14,23 @@ class PinballEngineTest {
     }
 
     @Test
-    fun allTenTablesLoadWithValidVerticalGeometryAndRamps() {
-        assertEquals(10, TableCatalog.tables.size)
+    fun allFourteenTablesLoadWithValidVerticalGeometryAndTypologies() {
+        assertEquals(14, TableCatalog.tables.size)
+        val distinctTypologies = TableCatalog.tables.map { it.typology }.toSet()
+        assertTrue("Catalog must span at least 5 distinct table typologies", distinctTypologies.size >= 5)
         for (table in TableCatalog.tables) {
             val engine = PinballEngine(table)
             assertEquals(PinballEngine.Phase.READY, engine.phase)
             assertTrue("Launch should be available at start for ${table.id}", engine.isLaunchAvailable())
-            assertTrue("Table ${table.id} must have bumpers", table.bumpers.size >= 3)
-            assertTrue("Table ${table.id} must have slingshots", table.slingshots.size == 2)
-            assertTrue("Table ${table.id} must have drop targets", table.dropTargets.isNotEmpty())
-            assertTrue("Table ${table.id} must have rollovers", table.rollovers.size >= 3)
+            assertTrue("Table ${table.id} must have bumpers", table.bumpers.size >= 2)
             assertTrue("Table ${table.id} must have rubber posts", table.posts.isNotEmpty())
-            assertTrue("Table ${table.id} must have a wireform ramp", table.ramps.isNotEmpty())
+            val hasSpecialMechanics = table.ramps.isNotEmpty() ||
+                table.spinningDiscs.isNotEmpty() ||
+                table.movingTargets.isNotEmpty() ||
+                table.upperDecks.isNotEmpty() ||
+                table.vuks.isNotEmpty() ||
+                table.captiveBalls.isNotEmpty()
+            assertTrue("Table ${table.id} must have distinctive mechanisms", hasSpecialMechanics)
         }
     }
 
@@ -408,6 +413,108 @@ class PinballEngineTest {
                     maxYAfterExit > 805f
                 )
             }
+        }
+    }
+
+    @Test
+    fun kickbackSavesBallIntoCenterPlayfieldAndNeverRedrainsInSameOutlane() {
+        val tablesWithKickback = TableCatalog.tables.filter { it.kickback != null }
+        assertTrue("Multiple tables should feature a Kickback saver", tablesWithKickback.size >= 6)
+
+        val failures = mutableListOf<String>()
+        for (table in tablesWithKickback) {
+            val kb = table.kickback!!
+            val engine = PinballEngine(table)
+            engine.balls.clear()
+            engine.balls.add(PinballEngine.Ball(x = kb.x, y = kb.y, vx = 0f, vy = 260f, inPlungerLane = false))
+
+            var kickbackFired = false
+            var maxXReached = kb.x
+            var minYReached = kb.y
+            var reenteredOutlane = false
+            var drainX = -1f
+            repeat(65) { frame ->
+                val prevX = engine.balls.firstOrNull()?.x ?: -1f
+                val prevBalls = engine.ballsRemaining
+                engine.step(1f / 60f)
+                if (engine.drainEvents().any { it is GameEvent.KickbackSaved }) kickbackFired = true
+                if (engine.ballsRemaining < prevBalls && drainX < 0f) drainX = prevX
+                val b = engine.balls.firstOrNull() ?: return@repeat
+                if (b.x > maxXReached) maxXReached = b.x
+                if (b.y < minYReached) minYReached = b.y
+                if (frame > 14 && b.x < 56f && b.y > 700f && b.vy > 0f) {
+                    reenteredOutlane = true
+                }
+            }
+
+            if (!kickbackFired) failures.add("${table.id}: did not fire")
+            if (reenteredOutlane) failures.add("${table.id}: dropped back into left outlane (minY=$minYReached, maxX=$maxXReached)")
+            if (drainX in 0f..95f) failures.add("${table.id}: drained via left outlane at x=$drainX")
+            if (minYReached >= 580f) failures.add("${table.id}: low climb minY=$minYReached")
+            if (maxXReached <= 120f) failures.add("${table.id}: stayed near left edge maxX=$maxXReached")
+        }
+        assertTrue("Kickback failures across tables:\n${failures.joinToString("\n")}", failures.isEmpty())
+    }
+
+    @Test
+    fun movingTargetsPatrolAndDeflectBalls() {
+        val table = TableCatalog.getById("zac_robot")
+        val engine = PinballEngine(table)
+        assertTrue("zac_robot must have patrolling moving targets", engine.movingTargetStates.size == 2)
+
+        val mt = engine.movingTargetStates.first()
+        val startX = mt.x
+        engine.balls.clear()
+        engine.balls.add(PinballEngine.Ball(x = 250f, y = 700f, vx = 0f, vy = 0f, inPlungerLane = false))
+        repeat(30) { engine.step(1f / 60f) }
+        assertTrue("Moving target must actively patrol along its track", kotlin.math.abs(mt.x - startX) > 25f)
+
+        // Fire ball straight into moving target
+        engine.balls[0].x = mt.x
+        engine.balls[0].y = mt.y + mt.def.height * 0.5f + PinballEngine.BALL_RADIUS + 4f
+        engine.balls[0].vx = 0f
+        engine.balls[0].vy = -420f
+        var hitMoving = false
+        repeat(8) {
+            engine.step(1f / 60f)
+            if (engine.drainEvents().any { it is GameEvent.MovingTargetHit }) hitMoving = true
+        }
+        assertTrue("Ball hitting moving target must emit MovingTargetHit", hitMoving)
+        assertTrue("Moving target hit must award score", engine.score >= mt.def.points)
+    }
+
+    @Test
+    fun spinningDiscFlingsPassingBallTangentially() {
+        val table = TableCatalog.getById("zac_time_machine")
+        val disc = table.spinningDiscs.first()
+        val engine = PinballEngine(table)
+        val initialAngle = engine.discAngles[disc.id] ?: 0f
+
+        engine.balls.clear()
+        engine.balls.add(PinballEngine.Ball(x = disc.x, y = disc.y - disc.radius * 0.55f, vx = 0f, vy = 20f, inPlungerLane = false))
+        repeat(18) { engine.step(1f / 60f) }
+
+        val updatedAngle = engine.discAngles[disc.id] ?: 0f
+        assertTrue("Spinning disc angle must rotate continuously", kotlin.math.abs(updatedAngle - initialAngle) > 0.5f)
+        val ball = engine.balls.first()
+        assertTrue("Spinning disc must impart strong tangential velocity (vx=${ball.vx})", kotlin.math.abs(ball.vx) > 65f)
+    }
+
+    @Test
+    fun quadFlipperTablesActivateAllUpperAndLowerFlippers() {
+        for (id in listOf("zac_robot", "zac_magic_castle")) {
+            val table = TableCatalog.getById(id)
+            assertEquals("Quad-flipper table $id must have 2 upper flippers", 2, table.allUpperFlippers.size)
+            val engine = PinballEngine(table)
+            val init0 = engine.upperFlipperAngles[0]
+            val init1 = engine.upperFlipperAngles[1]
+
+            engine.leftFlipperPressed = true
+            engine.rightFlipperPressed = true
+            repeat(12) { engine.step(1f / 60f) }
+
+            assertTrue("Left upper flipper must swing up on $id", kotlin.math.abs(engine.upperFlipperAngles[0] - init0) > 0.5f)
+            assertTrue("Right upper flipper must swing up on $id", kotlin.math.abs(engine.upperFlipperAngles[1] - init1) > 0.5f)
         }
     }
 }

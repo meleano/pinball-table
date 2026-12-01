@@ -358,6 +358,55 @@ data class StandupTargetDef(
     val color: Int
 )
 
+/**
+ * Patrolling moving target / mechanical guardian (inspired by Zaccaria Robot / Magic Castle).
+ * Slides smoothly back and forth between [pointA] and [pointB], physically deflecting balls
+ * and awarding high-value hits while guarding areas behind it.
+ */
+data class MovingTargetDef(
+    val id: String,
+    val label: String,
+    val pointA: Vec2,
+    val pointB: Vec2,
+    val width: Float = 44f,
+    val height: Float = 20f,
+    val speed: Float = 115f,
+    val points: Int = 900,
+    val color: Int
+)
+
+/**
+ * High-speed motorized spinning turntable disc embedded in the playfield
+ * (inspired by Zaccaria Clown / Time Machine / Pinball Champ).
+ * Physically grips and flings passing balls tangentially in the spin direction.
+ */
+data class SpinningDiscDef(
+    val id: String,
+    val x: Float,
+    val y: Float,
+    val radius: Float = 46f,
+    /** Angular speed in rad/s (positive = clockwise, negative = counter-clockwise). */
+    val angularSpeed: Float = 5.5f,
+    /** Tangential fling acceleration applied to balls crossing the disc. */
+    val flingStrength: Float = 980f,
+    val color: Int
+)
+
+/**
+ * Architectural elevated 2nd-floor balcony / upper mini-playfield deck (visual & height accent
+ * inspired by Zaccaria Time Machine / Pinball Champ / Soccer Kings).
+ */
+data class UpperDeckDef(
+    val id: String,
+    val label: String,
+    val x: Float,
+    val y: Float,
+    val width: Float,
+    val height: Float,
+    val elevation: Float = 0.28f,
+    val color: Int
+)
+
 data class TableTheme(
     val bgTop: Int,
     val bgBottom: Int,
@@ -380,14 +429,19 @@ data class TableDefinition(
     val subtitle: String,
     val inspiration: String,
     val description: String,
+    val typology: String = "Clásica Arcade",
     val theme: TableTheme,
     val walls: List<WallSegment>,
     val islands: List<PlayfieldIslandDef> = emptyList(),
     val slopeZones: List<SlopeZoneDef> = emptyList(),
     val sinkholes: List<SinkholeDef> = emptyList(),
+    val upperDecks: List<UpperDeckDef> = emptyList(),
+    val spinningDiscs: List<SpinningDiscDef> = emptyList(),
+    val movingTargets: List<MovingTargetDef> = emptyList(),
     val posts: List<RubberPostDef> = emptyList(),
     val ramps: List<RampDef> = emptyList(),
     val upperFlipper: UpperFlipperDef? = null,
+    val extraUpperFlippers: List<UpperFlipperDef> = emptyList(),
     val bashToy: BashToyDef? = null,
     val magnet: MagnetDef? = null,
     val bumpers: List<PopBumperDef>,
@@ -407,7 +461,11 @@ data class TableDefinition(
     val leftFlipperY: Float = TableCatalog.FLIPPER_Y,
     val rightFlipperY: Float = TableCatalog.FLIPPER_Y,
     val flipperLen: Float = TableCatalog.FLIPPER_LEN
-)
+) {
+    /** Unified list of all upper/mid mini-flippers (supports single, dual, or quad-flipper layouts). */
+    val allUpperFlippers: List<UpperFlipperDef>
+        get() = if (upperFlipper != null) listOf(upperFlipper) + extraUpperFlippers else extraUpperFlippers
+}
 
 sealed class GameEvent {
     data class BumperHit(val id: String, val x: Float, val y: Float, val points: Int) : GameEvent()
@@ -428,6 +486,7 @@ sealed class GameEvent {
     data class VukLaunched(val id: String, val label: String, val x: Float, val y: Float, val points: Int, val toRamp: Boolean) : GameEvent()
     data class CaptiveTargetHit(val id: String, val label: String, val x: Float, val y: Float, val points: Int) : GameEvent()
     data class StandupHit(val id: String, val label: String, val x: Float, val y: Float, val points: Int, val rearmedKickback: Boolean) : GameEvent()
+    data class MovingTargetHit(val id: String, val label: String, val x: Float, val y: Float, val points: Int) : GameEvent()
     data class SpinnerTick(val x: Float, val y: Float, val points: Int) : GameEvent()
     data class KickbackSaved(val x: Float, val y: Float) : GameEvent()
     data class PlungerRelease(val power: Float) : GameEvent()

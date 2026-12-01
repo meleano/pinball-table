@@ -50,6 +50,36 @@ class TablePreviewView(context: Context, attrs: AttributeSet? = null) : View(con
             canvas.drawRect(sz.x - sz.width * 0.5f, sz.y - sz.height * 0.5f, sz.x + sz.width * 0.5f, sz.y + sz.height * 0.5f, fillPaint)
         }
 
+        // Elevated 2nd-floor upper decks
+        for (deck in def.upperDecks) {
+            val r = RectF(deck.x - deck.width * 0.5f, deck.y - deck.height * 0.5f, deck.x + deck.width * 0.5f, deck.y + deck.height * 0.5f)
+            fillPaint.color = (deck.color and 0x00FFFFFF) or 0x3A000000
+            canvas.drawRoundRect(r, 12f, 12f, fillPaint)
+            strokePaint.color = deck.color
+            strokePaint.strokeWidth = 5f
+            canvas.drawRoundRect(r, 12f, 12f, strokePaint)
+        }
+
+        // Motorized spinning discs
+        for (d in def.spinningDiscs) {
+            fillPaint.color = (d.color and 0x00FFFFFF) or 0x66000000
+            canvas.drawCircle(d.x, d.y, d.radius, fillPaint)
+            strokePaint.color = Color.WHITE
+            strokePaint.strokeWidth = 5f
+            canvas.drawCircle(d.x, d.y, d.radius, strokePaint)
+        }
+
+        // Patrolling moving targets (track + guardian block at midpoint)
+        for (mt in def.movingTargets) {
+            strokePaint.color = 0xAA94A3B8.toInt()
+            strokePaint.strokeWidth = 6f
+            canvas.drawLine(mt.pointA.x, mt.pointA.y, mt.pointB.x, mt.pointB.y, strokePaint)
+            val mx = (mt.pointA.x + mt.pointB.x) * 0.5f
+            val my = (mt.pointA.y + mt.pointB.y) * 0.5f
+            fillPaint.color = mt.color
+            canvas.drawRoundRect(RectF(mx - mt.width * 0.5f, my - mt.height * 0.5f, mx + mt.width * 0.5f, my + mt.height * 0.5f), 5f, 5f, fillPaint)
+        }
+
         // Sinkholes
         for (h in def.sinkholes) {
             fillPaint.color = Color.BLACK
@@ -110,6 +140,16 @@ class TablePreviewView(context: Context, attrs: AttributeSet? = null) : View(con
             ry + sin(PinballEngine.RIGHT_REST_ANGLE) * fl,
             strokePaint
         )
+        strokePaint.strokeWidth = 14f
+        for (uf in def.allUpperFlippers) {
+            val restAngle = if (uf.isRightSide) PinballEngine.RIGHT_REST_ANGLE else PinballEngine.LEFT_REST_ANGLE
+            canvas.drawLine(
+                uf.pivot.x, uf.pivot.y,
+                uf.pivot.x + cos(restAngle) * uf.length,
+                uf.pivot.y + sin(restAngle) * uf.length,
+                strokePaint
+            )
+        }
 
         canvas.restore()
     }
